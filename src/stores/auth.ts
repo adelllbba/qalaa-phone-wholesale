@@ -3,6 +3,7 @@ import { persist } from 'zustand/middleware';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { db, type Role } from '../db/dexie';
 import { useUIStore } from './ui';
+import { useSyncStore } from '../services/syncEngine';
 
 export interface AuthUser {
   id: string;
@@ -108,6 +109,9 @@ export const useAuthStore = create<AuthState>()(
             useUIStore.getState().togglePrivacy?.();
             if (!useUIStore.getState().privacyMode) useUIStore.getState().togglePrivacy();
           }
+
+          // مزامنة فورية عند الدخول — أول سحب للبيانات بلا انتظار الـ60 ثانية
+          void useSyncStore.getState().syncNow();
 
           return { success: true };
         } catch (err: unknown) {

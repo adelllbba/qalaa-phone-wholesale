@@ -8,7 +8,7 @@ import { Dashboard } from './pages/Dashboard';
 import { POSPage } from './pages/POS';
 import { useUIStore } from './stores/ui';
 import { useAuthStore } from './stores/auth';
-import { initSyncListeners } from './services/syncEngine';
+import { initSyncListeners, useSyncStore } from './services/syncEngine';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
 
 // تقسيم الحزمة: الصفحات الثقيلة تُحمَّل عند الطلب فقط — أسرع رسم أول
@@ -45,6 +45,9 @@ export default function App() {
     void supabase.auth.getSession().then(({ data: { session } }) => {
       if (!session && useAuthStore.getState().isAuthenticated) {
         void useAuthStore.getState().logout();
+      } else if (session) {
+        // جلسة صالحة عند الإقلاع — سحب فوري لأي تحديثات جاءت من الأجهزة الأخرى
+        void useSyncStore.getState().syncNow();
       }
     });
   }, []);
