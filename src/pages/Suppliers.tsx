@@ -1,12 +1,14 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Banknote, Plus, ScrollText, Search, Store, Truck } from 'lucide-react';
 import { db, type Supplier } from '../db/dexie';
+import { toast } from 'sonner';
 import { SensitiveAmount } from '../components/SensitiveAmount';
 import { SupplierDrawer } from '../components/SupplierDrawer';
 import { PurchaseDrawer } from '../components/PurchaseDrawer';
 import { PaymentModal } from '../components/PaymentModal';
 import { SupplierLedger } from '../components/SupplierLedger';
+import { useUIStore } from '../stores/ui';
 import { cn } from '../utils/cn';
 
 type Action = 'add' | 'purchase' | 'pay' | 'ledger';
@@ -18,6 +20,8 @@ export function SuppliersPage() {
   const [drawerSupplier, setDrawerSupplier] = useState<Supplier | null | undefined>(undefined);
   const [actionSupplier, setActionSupplier] = useState<Supplier | null>(null);
   const [action, setAction] = useState<Action | null>(null);
+  const pendingAction = useUIStore((s) => s.pendingAction);
+  const setPendingAction = useUIStore((s) => s.setPendingAction);
 
   const active = useMemo(() => suppliers.filter((s) => s.sync_status !== 'deleted'), [suppliers]);
 
@@ -33,6 +37,22 @@ export function SuppliersPage() {
     setAction(a);
     if (a === 'add') setDrawerSupplier(null);
   };
+
+  // إجراءات لوحة القيادة السريعة — فاتورة شراء ودفعة مورد تفتحان مباشرة
+  useEffect(() => {
+    if (pendingAction === 'new-purchase') {
+      const first = active.find((s) => s.sync_status !== 'deleted') ?? null;
+      openAction(first, 'purchase');
+      setPendingAction(null);
+    } else if (pendingAction === 'new-supplier-payment') {
+      // المورد الأعلى رصيدًا أولًا — دفع ما هو مستحق فعلًا
+      const target = [...active].sort((a, b) => b.total_balance - a.total_balance).find((s) => s.total_balance > 0) ?? null;
+      openAction(target, 'pay');
+      if (!target) toast.info('لا مستحقات على الموردين حاليًا');
+      setPendingAction(null);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingAction, active.length]);
 
   const closeOverlays = () => {
     setAction(null);

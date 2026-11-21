@@ -1,4 +1,4 @@
-import { type Client, type Sale } from '../db/dexie';
+import { type Client, type Sale, type Supplier } from '../db/dexie';
 import { type StoreSettings } from '../stores/settings';
 import { formatDate, formatDZD, formatNumber } from './format';
 
@@ -349,4 +349,49 @@ export function printPaymentReceipt(
   `;
 
   printDocument({ title: `وصل-دفعة-${client.name}`, htmlContent: html, styles });
+}
+
+/** وصل دفعة مورد — نفس محرك الإيصال الحراري بصياغة الموردين (المجلس 5) */
+export function printSupplierPaymentReceipt(
+  payment: { amount: number; note: string; created_at: string },
+  supplier: Supplier,
+  settings: StoreSettings,
+  supplierNewBalance: number,
+): void {
+  const is58 = settings.thermalWidth === '58mm';
+  const width = is58 ? '58mm' : '80mm';
+
+  const styles = `
+    @page { size: ${width} auto; margin: 0; }
+    body { width: ${width}; padding: 6px 8px; font-size: ${is58 ? '10px' : '11px'}; }
+    .store-name { font-size: ${is58 ? '13px' : '15px'}; font-weight: 700; text-align: center; }
+    .divider { border-top: 1px dashed #000; margin: 5px 0; }
+    .flex-between { display: flex; justify-content: space-between; gap: 6px; }
+    .banner {
+      font-weight: 700; font-size: ${is58 ? '12px' : '14px'};
+      border: 1px solid #000; padding: 5px; margin: 5px 0; text-align: center;
+    }
+    .footer { text-align: center; font-size: 9px; margin-top: 6px; }
+  `;
+
+  const html = `
+    <div class="store-name">${esc(settings.storeName)}</div>
+    ${settings.storePhone ? `<div style="text-align:center;">هاتف: <span class="num">${esc(settings.storePhone)}</span></div>` : ''}
+
+    <div class="divider"></div>
+    <div class="banner">وصل تسديد دفعة — مورد</div>
+
+    <div class="flex-between"><span>المورد:</span><span class="bold">${esc(supplier.name)}</span></div>
+    <div class="flex-between"><span>التاريخ:</span><span class="num">${formatDate(payment.created_at)}</span></div>
+
+    <div class="divider"></div>
+    <div class="banner num">${formatDZD(payment.amount)}</div>
+    ${payment.note ? `<div class="flex-between"><span>ملاحظة:</span><span>${esc(payment.note)}</span></div>` : ''}
+    <div class="flex-between"><span>رصيد المورد بعد الدفعة:</span><span class="num bold">${formatDZD(supplierNewBalance)}</span></div>
+
+    <div class="divider"></div>
+    <div class="footer">${esc(settings.receiptFooter)}</div>
+  `;
+
+  printDocument({ title: `وصل-دفعة-${supplier.name}`, htmlContent: html, styles });
 }

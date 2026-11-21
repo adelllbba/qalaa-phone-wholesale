@@ -4,7 +4,7 @@ import { persist } from 'zustand/middleware';
 export type Theme = 'dark' | 'light';
 
 /** إجراء معلق يفتح نافذة على صفحة الهدف عند وصولها (أزرار لوحة القيادة السريعة) */
-export type PendingAction = 'new-payment' | 'new-client' | null;
+export type PendingAction = 'new-payment' | 'new-client' | 'new-purchase' | 'new-product' | 'new-supplier-payment' | null;
 
 interface UIState {
   theme: Theme;

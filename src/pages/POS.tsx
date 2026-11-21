@@ -177,6 +177,11 @@ export function POSPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [canSave, cart, clientId, discount, paid]);
 
+  // عميل نقدي = نقدًا كاملًا تلقائيًا (حصن الكاش الأشباح — المجلس)
+  useEffect(() => {
+    if (!clientId && cart.length > 0) setPaid(String(total));
+  }, [clientId, cart, total]);
+
   return (
     <div className="grid gap-3 lg:grid-cols-5">
       {/* اللوحة اليمنى: الكتالوج والبحث */}

@@ -701,6 +701,11 @@ export async function createSale(input: NewSaleInput): Promise<SaleResult> {
       if (paid_amount < 0 || paid_amount > total)
         throw new Error('المدفوع يجب أن يكون بين الصفر والإجمالي');
       const remaining = round2(total - paid_amount);
+      // حصن الكاش الأشباح (المجلس): بيع نقدي بلا عميل يجب أن يكون مسددًا كاملًا —
+      // الباقي بلا دائن يضيع من الحساب
+      if (!client && remaining > 0) {
+        throw new Error('البيع النقدي يجب أن يكون مدفوعًا بالكامل — سجّل العميل أولًا للبيع الآجل');
+      }
       // صافي الربح يخص إيراد الأسطر اليدوية (تكلفتها مجهولة) — لا تضخيم وهمي
       const profit = round2(total - adhocRevenue - totalCost);
 

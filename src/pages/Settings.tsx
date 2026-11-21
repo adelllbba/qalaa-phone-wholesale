@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   Database,
   FileDown,
+  FileUp,
   Pause,
   Play,
   RefreshCw,
@@ -11,14 +12,14 @@ import {
   UserPlus,
 } from 'lucide-react';
 import { toast } from 'sonner';
-import { db } from '../db/dexie';
+import { db, stamp } from '../db/dexie';
 import { errMsg, setProfileActive, upsertProfile } from '../db/ops';
 import { useSettingsStore, DEFAULT_SETTINGS } from '../stores/settings';
 import { useSyncStore } from '../services/syncEngine';
 import { isSupabaseConfigured, createSecondaryClient } from '../lib/supabase';
 import { useAuthStore } from '../stores/auth';
 import { todayKey } from '../utils/format';
-import { Field, inputCls } from '../components/ui';
+import { ConfirmModal, Field, inputCls } from '../components/ui';
 import { cn } from '../utils/cn';
 
 type Tab = 'identity' | 'data' | 'sync' | 'team';
@@ -123,7 +124,7 @@ function IdentityTab() {
               className={inputCls}
             />
           </Field>
-          <Field label="نص تذييل الوصول (شروط البيع والضمان)">
+          <Field label="نص تذييل الوصل (شروط البيع والضمان)">
             <textarea
               value={form.receiptFooter}
               onChange={(e) => setForm({ ...form, receiptFooter: e.target.value })}
@@ -154,7 +155,6 @@ function IdentityTab() {
         </div>
       </div>
 
-      {/* معاينة ترويسة الوصل */}
       <div className="rounded-xl border border-line bg-surface p-4">
         <h3 className="mb-2 text-xs font-bold text-muted">معاينة ترويسة الوصل</h3>
         <div className="mx-auto max-w-[240px] rounded border border-dashed border-line bg-white p-3 text-center text-black" dir="rtl">
@@ -169,10 +169,24 @@ function IdentityTab() {
   );
 }
 
-/* ==================== البيانات والنسخ الاحتياطي ==================== */
+/* ==================== البيانات والنسخ الاحتياطي + الاستعادة ==================== */
+
+const TABLE_KEYS = [
+  'products',
+  'clients',
+  'suppliers',
+  'sales',
+  'purchases',
+  'payments',
+  'categories',
+  'profiles',
+] as const;
 
 function DataTab() {
   const [busy, setBusy] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [pendingFile, setPendingFile] = useState<File | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
 
   const exportBackup = async () => {
     setBusy(true);
@@ -208,10 +222,69 @@ function DataTab() {
       a.download = `qalaa-phone-backup-${todayKey()}.json`;
       a.click();
       URL.revokeObjectURL(url);
-      toast.success('تم تصدير النسخة الاحتياطية بنجاح — احفظها في مكان آمن');
+      toast.success('تم تصدير النسخة الاحتياطية بنجاح — احفظها في مكانين على الأقل');
     } finally {
       setBusy(false);
     }
+  };
+
+  /** الاستعادة الآمنة: تحقق المخطط ثم مسح وإعادة بناء ذرية — الحلقة مغلقة أخيرًا (المجلس) */
+  const restoreBackup = async (file: File) => {
+    setBusy(true);
+    try {
+      const text = await file.text();
+      const parsed: unknown = JSON.parse(text);
+      if (
+        typeof parsed !== 'object' ||
+        parsed === null ||
+        (parsed as { version?: number }).version !== 2 ||
+        typeof (parsed as { data?: unknown }).data !== 'object'
+      ) {
+        throw new Error('ملف غير صالح — النسخ يجب أن تكون بإصدار 2 من قلعة فون');
+      }
+      const data = (parsed as { data: Record<string, unknown[]> }).data;
+      for (const key of TABLE_KEYS) {
+        if (!Array.isArray(data[key])) throw new Error(`الجدول ${key} غائب أو تالف في الملف`);
+      }
+
+      // الكتابة الذرية: مسح الكل وإعادة البناء — أو لا شيء
+      await db.transaction(
+        'rw',
+        [db.products, db.clients, db.suppliers, db.sales, db.purchases, db.payments, db.categories, db.profiles],
+        async () => {
+          await Promise.all([
+            db.products.clear(),
+            db.clients.clear(),
+            db.suppliers.clear(),
+            db.sales.clear(),
+            db.purchases.clear(),
+            db.payments.clear(),
+            db.categories.clear(),
+            db.profiles.clear(),
+          ]);
+          await db.products.bulkPut(data.products as never[]);
+          await db.clients.bulkPut(data.clients as never[]);
+          await db.suppliers.bulkPut(data.suppliers as never[]);
+          await db.sales.bulkPut(data.sales as never[]);
+          await db.purchases.bulkPut(data.purchases as never[]);
+          await db.payments.bulkPut(data.payments as never[]);
+          await db.categories.bulkPut(data.categories as never[]);
+          await db.profiles.bulkPut(data.profiles as never[]);
+        },
+      );
+      toast.success('استُعيدت النسخة كاملة — سيعاد تحميل التطبيق لتصفير العرض');
+      setTimeout(() => window.location.reload(), 1200);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'فشل الاستعادة — الملف غير صالح');
+    } finally {
+      setBusy(false);
+      setConfirming(false);
+    }
+  };
+
+  const onFilePicked = (f: File | undefined) => {
+    if (!f) return;
+    setPendingFile(f);
   };
 
   return (
@@ -222,17 +295,15 @@ function DataTab() {
         </h3>
         <p className="text-[11px] leading-relaxed text-muted">
           يعمل نظام قلعة فون بمبدأ Offline-First: كل شيء يُحفظ محليًا في متصفحك فورًا، والمزامنة
-          السحابية تنسخه بين أجهزتك عند توفر الإنترنت. صدّر نسخة احتياطية دوريًا — التصدير يشمل كل
-          الجداول الثمانية (المنتجات، الأصناف، العملاء، الموردين، المبيعات، المشتريات، الدفعات،
-          الملفات الشخصية).
+          السحابية تنسخه بين أجهزتك عند توفر الإنترنت.
         </p>
         <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="rounded-lg border border-line bg-bg p-3.5">
             <h4 className="mb-1.5 flex items-center gap-1.5 text-xs font-bold">
-              <FileDown className="h-4 w-4 text-profit" /> تصدير نسخة احتياطية (JSON)
+              <FileDown className="h-4 w-4 text-profit" /> تصدير نسخة احتياطية (JSON v2)
             </h4>
             <p className="mb-2 text-[11px] text-muted">
-              ملف شامل قابل للفحص والقراءة — يحميك من فقدان الجهاز أو تصفير المتصفح.
+              ملف شامل للجداول الثمانية — احفظه في مكانين على الأقل.
             </p>
             <button
               type="button"
@@ -243,16 +314,44 @@ function DataTab() {
               <FileDown className="h-3.5 w-3.5" /> تحميل النسخة الاحتياطية
             </button>
           </div>
-          <div className="rounded-lg border border-dashed border-line bg-bg p-3.5">
-            <h4 className="mb-1.5 text-xs font-bold text-muted">استعادة النسخة</h4>
-            <p className="text-[11px] leading-relaxed text-muted">
-              الاستعادة الآلية قادمة في التحديث القادم (تتحقق من مخطط الملف قبل الكتابة لضمان
-              السلامة). حاليًا: افتح ملف النسخة وارجع للمزامنة السحابية إن كانت مفعّلة — بياناتك
-              هناك أيضًا.
+          <div className="rounded-lg border border-line bg-bg p-3.5">
+            <h4 className="mb-1.5 flex items-center gap-1.5 text-xs font-bold">
+              <FileUp className="h-4 w-4 text-warn" /> استعادة نسخة (يستبدل المحلي كاملًا)
+            </h4>
+            <p className="mb-2 text-[11px] text-muted">
+              تحقق صارم من الملف ثم كتابة ذرية — الجداول الثمانية كلها تُستبدل بمحتوى النسخة.
             </p>
+            <input
+              ref={fileInput}
+              type="file"
+              accept="application/json,.json"
+              className="hidden"
+              onChange={(e) => onFilePicked(e.target.files?.[0])}
+            />
+            <button
+              type="button"
+              onClick={() => fileInput.current?.click()}
+              disabled={busy}
+              className="flex w-full items-center justify-center gap-1 rounded bg-warn/10 px-3 py-1.5 text-xs font-semibold text-warn transition-colors hover:bg-warn/20 disabled:opacity-50"
+            >
+              <FileUp className="h-3.5 w-3.5" /> اختيار ملف النسخة
+            </button>
           </div>
         </div>
       </div>
+
+      <ConfirmModal
+        open={confirming}
+        onCancel={() => {
+          setConfirming(false);
+          setPendingFile(null);
+        }}
+        onConfirm={() => pendingFile && void restoreBackup(pendingFile)}
+        busy={busy}
+        title="استعادة نسخة احتياطية"
+        body="سيُستبدل محتوى القاعدة المحلية كاملًا (الجداول الثمانية) بمحتوى ملف النسخة داخل معاملة ذرية. هل تريد المتابعة؟"
+        confirmLabel="استعادة"
+      />
     </div>
   );
 }
@@ -295,7 +394,15 @@ function SyncTab() {
         <div>
           <p className={cn('text-sm font-bold', tone)}>{statusText}</p>
           <p className="num mt-0.5 text-[11px] text-muted">
-            آخر مزامنة: {lastSyncedAt ? new Intl.DateTimeFormat('ar-DZ', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }).format(new Date(lastSyncedAt)) : 'لم تتم بعد'}
+            آخر مزامنة:{' '}
+            {lastSyncedAt
+              ? new Intl.DateTimeFormat('ar-DZ', {
+                  day: '2-digit',
+                  month: 'short',
+                  hour: '2-digit',
+                  minute: '2-digit',
+                }).format(new Date(lastSyncedAt))
+              : 'لم تتم بعد'}
           </p>
           {errorMessage && <p className="mt-1 text-[11px] text-debt">{errorMessage}</p>}
         </div>
@@ -328,7 +435,6 @@ interface AssistantRow {
   full_name: string;
   role: string;
   is_active: boolean;
-  email?: string;
 }
 
 function TeamTab() {
@@ -387,7 +493,6 @@ function TeamTab() {
 
   return (
     <div className="space-y-3">
-      {/* إضافة مساعد */}
       <div className="rounded-xl border border-line bg-surface p-4">
         <h3 className="mb-1 flex items-center gap-1.5 text-sm font-bold">
           <UserPlus className="h-4 w-4 text-primary" /> إضافة مساعد جديد
@@ -423,13 +528,10 @@ function TeamTab() {
           إنشاء حساب المساعد
         </button>
         {!isSupabaseConfigured && (
-          <p className="mt-2 text-[11px] text-warn">
-            يتطلب السحابة — اضبط مفاتيح Supabase في .env أولًا.
-          </p>
+          <p className="mt-2 text-[11px] text-warn">يتطلب السحابة — اضبط مفاتيح Supabase في .env أولًا.</p>
         )}
       </div>
 
-      {/* قائمة الفريق */}
       <div className="rounded-xl border border-line bg-surface p-4">
         <h3 className="mb-2 text-sm font-bold">الفريق الحالي</h3>
         {assistants.length === 0 ? (

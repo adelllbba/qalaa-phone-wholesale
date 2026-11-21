@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Filter, Package, Pencil, Plus, Search, Settings2, Trash2 } from 'lucide-react';
 import { db, type Category, type Product, type Supplier } from '../db/dexie';
@@ -9,6 +9,7 @@ import { CategoryManager } from '../components/CategoryManager';
 import { ConfirmModal } from '../components/ui';
 import { ProductDrawer } from '../components/ProductDrawer';
 import { QuickStock } from '../components/QuickStock';
+import { useUIStore } from '../stores/ui';
 import { cn } from '../utils/cn';
 
 type DrawerState = { mode: 'add' } | { mode: 'edit'; product: Product } | null;
@@ -64,6 +65,16 @@ export function ProductsPage() {
   const [catManager, setCatManager] = useState(false);
   const [deleting, setDeleting] = useState<Product | null>(null);
   const [busy, setBusy] = useState(false);
+  const pendingAction = useUIStore((s) => s.pendingAction);
+  const setPendingAction = useUIStore((s) => s.setPendingAction);
+
+  // إجراء لوحة القيادة: فتح درج الإضافة مباشرة عند الوصول
+  useEffect(() => {
+    if (pendingAction === 'new-product') {
+      setDrawer({ mode: 'add' });
+      setPendingAction(null);
+    }
+  }, [pendingAction, setPendingAction]);
 
   const catMap = useMemo(() => new Map(categories.map((c) => [c.id, c])), [categories]);
   const supMap = useMemo(() => new Map(suppliers.map((s) => [s.id, s])), [suppliers]);

@@ -17,7 +17,7 @@ import { toast } from 'sonner';
 import { db, type Client, type Payment, type Product, type Purchase, type Sale } from '../db/dexie';
 import { deletePayment, deletePurchase, deleteSale, errMsg, updatePayment } from '../db/ops';
 import { formatDate, formatDZD, formatNumber, rangeStartISO } from '../utils/format';
-import { printA4Invoice, printPaymentReceipt, printThermalReceipt } from '../utils/print';
+import { printA4Invoice, printPaymentReceipt, printSupplierPaymentReceipt, printThermalReceipt } from '../utils/print';
 import { buildWaLink, invoiceShareText } from '../utils/whatsapp';
 import { useSettingsStore } from '../stores/settings';
 import { SensitiveAmount } from '../components/SensitiveAmount';
@@ -147,6 +147,15 @@ export function Dashboard({ onNavigate }: { onNavigate: (page: 'pos' | 'products
     printPaymentReceipt(payment, client, settings, client.total_debt);
   };
 
+  /** وصل دفعة مورد — من سجل العمليات مباشرة (المجلس 5) */
+  const printSupplierReceipt = async (paymentId: string) => {
+    const payment = await getPayment(paymentId);
+    if (!payment || payment.entity_type !== 'supplier') return;
+    const supplier = await db.suppliers.get(payment.entity_id);
+    if (!supplier) return;
+    printSupplierPaymentReceipt(payment, supplier, settings, supplier.total_balance);
+  };
+
   const data = useLiveQuery<DashboardData>(async () => {
     const start = rangeStartISO(range);
     const [allSales, allPayments, allPurchases, clients, suppliers, products] = await Promise.all([
@@ -250,7 +259,14 @@ export function Dashboard({ onNavigate }: { onNavigate: (page: 'pos' | 'products
 
   const quickActions: Array<{ label: string; icon: LucideIcon; action: () => void }> = [
     { label: '+ فاتورة بيع', icon: ShoppingCart, action: () => onNavigate('pos') },
-    { label: '+ إضافة منتج', icon: Package, action: () => onNavigate('products') },
+    {
+      label: '+ إضافة منتج',
+      icon: Package,
+      action: () => {
+        setPendingAction('new-product');
+        onNavigate('products');
+      },
+    },
     {
       label: '+ دفعة عميل',
       icon: Banknote,
@@ -259,13 +275,28 @@ export function Dashboard({ onNavigate }: { onNavigate: (page: 'pos' | 'products
         onNavigate('clients');
       },
     },
-    { label: '+ فاتورة شراء', icon: Truck, action: () => onNavigate('suppliers') },
+    {
+      label: '+ فاتورة شراء',
+      icon: Truck,
+      action: () => {
+        setPendingAction('new-purchase');
+        onNavigate('suppliers');
+      },
+    },
     {
       label: '+ إضافة عميل',
       icon: UserPlus,
       action: () => {
         setPendingAction('new-client');
         onNavigate('clients');
+      },
+    },
+    {
+      label: '+ دفعة مورد',
+      icon: Truck,
+      action: () => {
+        setPendingAction('new-supplier-payment');
+        onNavigate('suppliers');
       },
     },
   ];
@@ -431,6 +462,15 @@ export function Dashboard({ onNavigate }: { onNavigate: (page: 'pos' | 'products
                         <button
                           type="button"
                           onClick={() => void printClientReceipt(op.id)}
+                          className="rounded bg-elevated px-1.5 py-0.5 text-[10px] font-semibold text-muted transition-colors hover:text-fg"
+                        >
+                          وصل الدفعة
+                        </button>
+                      )}
+                      {op.kind === 'payment-out' && (
+                        <button
+                          type="button"
+                          onClick={() => void printSupplierReceipt(op.id)}
                           className="rounded bg-elevated px-1.5 py-0.5 text-[10px] font-semibold text-muted transition-colors hover:text-fg"
                         >
                           وصل الدفعة
