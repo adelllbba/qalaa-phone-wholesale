@@ -12,7 +12,7 @@ import {
   UserPlus,
 } from 'lucide-react';
 import { toast } from 'sonner';
-import { db, stamp } from '../db/dexie';
+import { db } from '../db/dexie';
 import { errMsg, setProfileActive, upsertProfile } from '../db/ops';
 import { useSettingsStore, DEFAULT_SETTINGS } from '../stores/settings';
 import { useSyncStore } from '../services/syncEngine';
