@@ -19,6 +19,11 @@ async function shot(page, name) {
 }
 
 async function stepRun(page, name, fn) {
+  // تصفير إشعارات sonner المتراكمة — كانت تحجب نقرات الشريط العلوي
+  await page.evaluate(() => {
+    document.querySelectorAll('[data-sonner-toast]').forEach((t) => t.remove());
+  }).catch(() => undefined);
+  await page.waitForTimeout(150);
   const before = consoleErrors.length;
   try {
     await fn(page);
