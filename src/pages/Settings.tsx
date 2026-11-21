@@ -1,0 +1,475 @@
+import { useState } from 'react';
+import { useLiveQuery } from 'dexie-react-hooks';
+import {
+  Database,
+  FileDown,
+  Pause,
+  Play,
+  RefreshCw,
+  RotateCcw,
+  Save,
+  UserPlus,
+} from 'lucide-react';
+import { toast } from 'sonner';
+import { db } from '../db/dexie';
+import { errMsg, setProfileActive, upsertProfile } from '../db/ops';
+import { useSettingsStore, DEFAULT_SETTINGS } from '../stores/settings';
+import { useSyncStore } from '../services/syncEngine';
+import { isSupabaseConfigured, createSecondaryClient } from '../lib/supabase';
+import { useAuthStore } from '../stores/auth';
+import { todayKey } from '../utils/format';
+import { Field, inputCls } from '../components/ui';
+import { cn } from '../utils/cn';
+
+type Tab = 'identity' | 'data' | 'sync' | 'team';
+
+export function SettingsPage() {
+  const [tab, setTab] = useState<Tab>('identity');
+  const role = useAuthStore((s) => s.role);
+  const isDemo = useAuthStore((s) => s.isDemoMode);
+
+  const tabs: Array<{ id: Tab; label: string }> = [
+    { id: 'identity', label: 'هوية المتجر' },
+    { id: 'data', label: 'البيانات والنسخ' },
+    { id: 'sync', label: 'المزامنة السحابية' },
+    ...(role === 'admin' ? [{ id: 'team' as Tab, label: 'فريق العمل' }] : []),
+  ];
+
+  return (
+    <div className="space-y-3">
+      <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto">
+        {tabs.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            onClick={() => setTab(t.id)}
+            className={cn(
+              'shrink-0 rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors',
+              tab === t.id
+                ? 'border-primary/50 bg-primary/10 text-primary'
+                : 'border-line text-muted hover:bg-elevated hover:text-fg',
+            )}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {tab === 'identity' && <IdentityTab />}
+      {tab === 'data' && <DataTab />}
+      {tab === 'sync' && <SyncTab />}
+      {tab === 'team' && <TeamTab />}
+      {isDemo && tab === 'sync' && (
+        <p className="rounded-md bg-warn/10 px-3 py-2 text-[11px] text-warn">
+          أنت في الوضع التجريبي المحلي — المزامنة تُفعّل بعد ضبط مفاتيح Supabase في .env
+        </p>
+      )}
+    </div>
+  );
+}
+
+/* ==================== هوية المتجر ==================== */
+
+function IdentityTab() {
+  const settings = useSettingsStore();
+  const [form, setForm] = useState({
+    storeName: settings.storeName,
+    storePhone: settings.storePhone,
+    storeAddress: settings.storeAddress,
+    receiptFooter: settings.receiptFooter,
+    thermalWidth: settings.thermalWidth,
+  });
+
+  const save = () => {
+    settings.updateSettings(form);
+    toast.success('حُفظت هوية المتجر — ستظهر في الفواتير والوصولات فورًا');
+  };
+
+  return (
+    <div className="space-y-3">
+      <div className="rounded-xl border border-line bg-surface p-4">
+        <div className="space-y-3">
+          <Field label="اسم المتجر (يظهر في ترويسة الفواتير)">
+            <input
+              value={form.storeName}
+              onChange={(e) => setForm({ ...form, storeName: e.target.value })}
+              className={inputCls}
+            />
+          </Field>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="هاتف المتجر">
+              <input
+                value={form.storePhone}
+                onChange={(e) => setForm({ ...form, storePhone: e.target.value })}
+                dir="ltr"
+                className={cn(inputCls, 'num text-end')}
+              />
+            </Field>
+            <Field label="مقاس الورق الحراري">
+              <select
+                value={form.thermalWidth}
+                onChange={(e) => setForm({ ...form, thermalWidth: e.target.value as '80mm' | '58mm' })}
+                className={cn(inputCls, 'appearance-none')}
+              >
+                <option value="80mm">80mm — طابعة مكتبية</option>
+                <option value="58mm">58mm — طابعة متنقلة</option>
+              </select>
+            </Field>
+          </div>
+          <Field label="عنوان المتجر">
+            <input
+              value={form.storeAddress}
+              onChange={(e) => setForm({ ...form, storeAddress: e.target.value })}
+              className={inputCls}
+            />
+          </Field>
+          <Field label="نص تذييل الوصول (شروط البيع والضمان)">
+            <textarea
+              value={form.receiptFooter}
+              onChange={(e) => setForm({ ...form, receiptFooter: e.target.value })}
+              rows={2}
+              className={cn(inputCls, 'h-auto py-2 leading-relaxed')}
+            />
+          </Field>
+        </div>
+        <div className="mt-4 flex gap-2">
+          <button
+            type="button"
+            onClick={save}
+            className="flex h-9 flex-1 items-center justify-center gap-1.5 rounded-md bg-primary text-[13px] font-bold text-white transition-opacity hover:opacity-90"
+          >
+            <Save className="h-4 w-4" /> حفظ الهوية
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setForm({ ...DEFAULT_SETTINGS, thermalWidth: form.thermalWidth });
+              settings.resetSettings();
+              toast.success('عادت الإعدادات الافتراضية');
+            }}
+            className="flex h-9 items-center gap-1.5 rounded-md border border-line px-3 text-[13px] font-medium text-muted transition-colors hover:bg-elevated hover:text-fg"
+          >
+            <RotateCcw className="h-3.5 w-3.5" /> افتراضي
+          </button>
+        </div>
+      </div>
+
+      {/* معاينة ترويسة الوصل */}
+      <div className="rounded-xl border border-line bg-surface p-4">
+        <h3 className="mb-2 text-xs font-bold text-muted">معاينة ترويسة الوصل</h3>
+        <div className="mx-auto max-w-[240px] rounded border border-dashed border-line bg-white p-3 text-center text-black" dir="rtl">
+          <p className="text-sm font-bold">{form.storeName}</p>
+          <p className="num text-[10px]">هاتف: {form.storePhone}</p>
+          <p className="text-[10px]">{form.storeAddress}</p>
+          <div className="my-2 border-t border-dashed border-black/40" />
+          <p className="text-[9px] leading-relaxed">{form.receiptFooter}</p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ==================== البيانات والنسخ الاحتياطي ==================== */
+
+function DataTab() {
+  const [busy, setBusy] = useState(false);
+
+  const exportBackup = async () => {
+    setBusy(true);
+    try {
+      const [p, c, s, sa, pu, py, cat, prof] = await Promise.all([
+        db.products.toArray(),
+        db.clients.toArray(),
+        db.suppliers.toArray(),
+        db.sales.toArray(),
+        db.purchases.toArray(),
+        db.payments.toArray(),
+        db.categories.toArray(),
+        db.profiles.toArray(),
+      ]);
+      const backup = {
+        version: 2,
+        exported_at: new Date().toISOString(),
+        data: {
+          products: p,
+          clients: c,
+          suppliers: s,
+          sales: sa,
+          purchases: pu,
+          payments: py,
+          categories: cat,
+          profiles: prof,
+        },
+      };
+      const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `qalaa-phone-backup-${todayKey()}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      toast.success('تم تصدير النسخة الاحتياطية بنجاح — احفظها في مكان آمن');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="space-y-3">
+      <div className="rounded-xl border border-line bg-surface p-4">
+        <h3 className="mb-2 flex items-center gap-1.5 text-sm font-bold">
+          <Database className="h-4 w-4 text-primary" /> البيانات المحلية (IndexedDB)
+        </h3>
+        <p className="text-[11px] leading-relaxed text-muted">
+          يعمل نظام قلعة فون بمبدأ Offline-First: كل شيء يُحفظ محليًا في متصفحك فورًا، والمزامنة
+          السحابية تنسخه بين أجهزتك عند توفر الإنترنت. صدّر نسخة احتياطية دوريًا — التصدير يشمل كل
+          الجداول الثمانية (المنتجات، الأصناف، العملاء، الموردين، المبيعات، المشتريات، الدفعات،
+          الملفات الشخصية).
+        </p>
+        <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="rounded-lg border border-line bg-bg p-3.5">
+            <h4 className="mb-1.5 flex items-center gap-1.5 text-xs font-bold">
+              <FileDown className="h-4 w-4 text-profit" /> تصدير نسخة احتياطية (JSON)
+            </h4>
+            <p className="mb-2 text-[11px] text-muted">
+              ملف شامل قابل للفحص والقراءة — يحميك من فقدان الجهاز أو تصفير المتصفح.
+            </p>
+            <button
+              type="button"
+              onClick={() => void exportBackup()}
+              disabled={busy}
+              className="flex w-full items-center justify-center gap-1 rounded bg-profit/10 px-3 py-1.5 text-xs font-semibold text-profit transition-colors hover:bg-profit/20 disabled:opacity-50"
+            >
+              <FileDown className="h-3.5 w-3.5" /> تحميل النسخة الاحتياطية
+            </button>
+          </div>
+          <div className="rounded-lg border border-dashed border-line bg-bg p-3.5">
+            <h4 className="mb-1.5 text-xs font-bold text-muted">استعادة النسخة</h4>
+            <p className="text-[11px] leading-relaxed text-muted">
+              الاستعادة الآلية قادمة في التحديث القادم (تتحقق من مخطط الملف قبل الكتابة لضمان
+              السلامة). حاليًا: افتح ملف النسخة وارجع للمزامنة السحابية إن كانت مفعّلة — بياناتك
+              هناك أيضًا.
+            </p>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ==================== المزامنة السحابية ==================== */
+
+function SyncTab() {
+  const status = useSyncStore((s) => s.status);
+  const lastSyncedAt = useSyncStore((s) => s.lastSyncedAt);
+  const errorMessage = useSyncStore((s) => s.errorMessage);
+  const pendingCount = useSyncStore((s) => s.pendingCount);
+  const syncNow = useSyncStore((s) => s.syncNow);
+  const [busy, setBusy] = useState(false);
+
+  const statusText =
+    status === 'syncing'
+      ? 'جارٍ المزامنة…'
+      : status === 'error'
+        ? 'خطأ في المزامنة'
+        : status === 'offline'
+          ? 'أوفلاين — محفوظ محليًا'
+          : pendingCount > 0
+            ? `بانتظار المزامنة (${pendingCount})`
+            : 'متزامن';
+
+  const tone =
+    status === 'error'
+      ? 'text-debt'
+      : status === 'offline'
+        ? 'text-muted'
+        : pendingCount > 0
+          ? 'text-warn'
+          : 'text-profit';
+
+  return (
+    <div className="rounded-xl border border-line bg-surface p-4">
+      <h3 className="mb-3 text-sm font-bold">المزامنة السحابية (Supabase)</h3>
+
+      <div className="flex items-center justify-between rounded-lg border border-line bg-bg px-3.5 py-3">
+        <div>
+          <p className={cn('text-sm font-bold', tone)}>{statusText}</p>
+          <p className="num mt-0.5 text-[11px] text-muted">
+            آخر مزامنة: {lastSyncedAt ? new Intl.DateTimeFormat('ar-DZ', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }).format(new Date(lastSyncedAt)) : 'لم تتم بعد'}
+          </p>
+          {errorMessage && <p className="mt-1 text-[11px] text-debt">{errorMessage}</p>}
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            setBusy(true);
+            void syncNow().finally(() => setBusy(false));
+          }}
+          disabled={busy || status === 'syncing'}
+          className="flex h-10 items-center gap-1.5 rounded-md bg-primary px-4 text-[13px] font-bold text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+        >
+          <RefreshCw className={cn('h-4 w-4', status === 'syncing' && 'animate-spin')} /> مزامنة الآن
+        </button>
+      </div>
+
+      <ul className="mt-3 space-y-1.5 text-[11px] leading-relaxed text-muted">
+        <li>• الرفع: كل سجل معدّل محليًا (pending) يُرفع تلقائيًا بترتيب التبعيات.</li>
+        <li>• السحب: ما تعديله من جهاز آخر يُجلب ويُدمج حسب الأحدث (LWW)، والأرصدة تُعاد احتسابها من الدفتر.</li>
+        <li>• الديون والفواتير المحذوفة تُطهَّر بأمان، ورقم الفاتورة الفريد محمي بفهرس جزئي.</li>
+      </ul>
+    </div>
+  );
+}
+
+/* ==================== فريق العمل (المدير فقط) ==================== */
+
+interface AssistantRow {
+  id: string;
+  full_name: string;
+  role: string;
+  is_active: boolean;
+  email?: string;
+}
+
+function TeamTab() {
+  const profiles = useLiveQuery(() => db.profiles.toArray(), [], []);
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const assistants: AssistantRow[] = profiles
+    .filter((p) => p.role !== 'admin')
+    .map((p) => ({ id: p.id, full_name: p.full_name, role: p.role, is_active: p.is_active }));
+
+  const addAssistant = async () => {
+    setBusy(true);
+    try {
+      const secondary = createSecondaryClient();
+      if (!secondary) throw new Error('خدمة Supabase غير مهيأة');
+      const { data, error } = await secondary.auth.signUp({
+        email: email.trim(),
+        password,
+        options: { data: { full_name: name.trim() } },
+      });
+      if (error) throw new Error(error.message);
+      if (!data.user) throw new Error('تعذر إنشاء الحساب');
+
+      // الملف الشخصي عبر الطبقة الموحدة — يُنشأ محليًا مفعّلًا ويُرفع للمزامنة
+      await upsertProfile({
+        id: data.user.id,
+        full_name: name.trim(),
+        role: 'assistant',
+        is_active: true,
+      });
+      toast.success(`أُضيف المساعد «${name.trim()}» — سيُفعّل دخوله بعد المزامنة`);
+      setName('');
+      setEmail('');
+      setPassword('');
+    } catch (e) {
+      toast.error(errMsg(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const toggleActive = async (a: AssistantRow) => {
+    setBusy(true);
+    try {
+      await setProfileActive(a.id, !a.is_active);
+      toast.success(a.is_active ? `عُطّل «${a.full_name}»` : `فُعّل «${a.full_name}»`);
+    } catch (e) {
+      toast.error(errMsg(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="space-y-3">
+      {/* إضافة مساعد */}
+      <div className="rounded-xl border border-line bg-surface p-4">
+        <h3 className="mb-1 flex items-center gap-1.5 text-sm font-bold">
+          <UserPlus className="h-4 w-4 text-primary" /> إضافة مساعد جديد
+        </h3>
+        <p className="mb-3 text-[11px] leading-relaxed text-muted">
+          المساعد يعمل على نقطة البيع ويضيف العملاء والدفعات — أسعار الشراء والأرباح مخفية عنه
+          نهائيًا (وضع الخصوصية مفروض)، ولا يرى حسابات الموردين.
+        </p>
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="الاسم الكامل" className={inputCls} />
+          <input
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            dir="ltr"
+            placeholder="assistant@example.com"
+            className={cn(inputCls, 'num')}
+          />
+          <input
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            type="password"
+            dir="ltr"
+            placeholder="كلمة المرور"
+            className={inputCls}
+          />
+        </div>
+        <button
+          type="button"
+          onClick={() => void addAssistant()}
+          disabled={busy || !name.trim() || !email.trim() || password.length < 6}
+          className="mt-2 flex h-9 w-full items-center justify-center gap-1.5 rounded-md bg-primary text-[13px] font-bold text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+        >
+          إنشاء حساب المساعد
+        </button>
+        {!isSupabaseConfigured && (
+          <p className="mt-2 text-[11px] text-warn">
+            يتطلب السحابة — اضبط مفاتيح Supabase في .env أولًا.
+          </p>
+        )}
+      </div>
+
+      {/* قائمة الفريق */}
+      <div className="rounded-xl border border-line bg-surface p-4">
+        <h3 className="mb-2 text-sm font-bold">الفريق الحالي</h3>
+        {assistants.length === 0 ? (
+          <p className="py-6 text-center text-sm text-muted">لا مساعدين بعد — أضف الأول فوق.</p>
+        ) : (
+          <ul className="divide-y divide-line">
+            {assistants.map((a) => (
+              <li key={a.id} className="flex items-center justify-between gap-2 py-2.5">
+                <div className="min-w-0">
+                  <p className="truncate text-[13px] font-semibold">{a.full_name}</p>
+                  <p className={cn('text-[11px] font-medium', a.is_active ? 'text-profit' : 'text-debt')}>
+                    {a.is_active ? 'مفعّل — يستطيع العمل' : 'موقوف — لا يدخل'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void toggleActive(a)}
+                  disabled={busy}
+                  className={cn(
+                    'flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-[12px] font-semibold transition-colors disabled:opacity-50',
+                    a.is_active
+                      ? 'border-warn/40 bg-warn/10 text-warn hover:bg-warn/20'
+                      : 'border-profit/40 bg-profit/10 text-profit hover:bg-profit/20',
+                  )}
+                >
+                  {a.is_active ? (
+                    <>
+                      <Pause className="h-3.5 w-3.5" /> تعطيل
+                    </>
+                  ) : (
+                    <>
+                      <Play className="h-3.5 w-3.5" /> تفعيل
+                    </>
+                  )}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </div>
+  );
+}

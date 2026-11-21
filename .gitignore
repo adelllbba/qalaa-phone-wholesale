@@ -1,0 +1,16 @@
+node_modules
+dist
+dev-dist
+dist-ssr
+coverage
+*.local
+
+# البيئة — المفاتيح لا تُرفع أبداً
+.env
+.env.*
+!.env.example
+
+.logs
+*.log
+.DS_Store
+Thumbs.db

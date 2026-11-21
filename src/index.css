@@ -1,0 +1,114 @@
+/* ============================================================
+   قلعة فون — نظام التصميم (الإصدار النهائي)
+   فلسفة: Linear / Stripe — مسطح، مفيد، بلا زخرفة.
+   الخط ذاتي الاستضافة (@fontsource) — يعمل بلا إنترنت.
+   ============================================================ */
+
+@import '@fontsource/ibm-plex-sans-arabic/400.css';
+@import '@fontsource/ibm-plex-sans-arabic/500.css';
+@import '@fontsource/ibm-plex-sans-arabic/600.css';
+@import '@fontsource/ibm-plex-sans-arabic/700.css';
+
+@import 'tailwindcss';
+
+/* الوضع الداكن بالصف class — لا media query، نتحكم نحن */
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-elevated: var(--elevated);
+  --color-line: var(--line);
+  --color-fg: var(--fg);
+  --color-muted: var(--muted);
+
+  /* ألوان دلالية فقط — لا زخرفة */
+  --color-primary: #2563eb; /* الفعل الأساسي */
+  --color-profit: #10b981; /* ربح / مدفوع */
+  --color-debt: #f43f5e; /* دين / متأخر */
+  --color-warn: #f59e0b; /* مخزون منخفض */
+
+  --font-sans: 'IBM Plex Sans Arabic', 'Segoe UI', system-ui, sans-serif;
+}
+
+:root {
+  --bg: #fafafa;
+  --surface: #ffffff;
+  --elevated: #ffffff;
+  --line: #e4e4e7;
+  --fg: #09090b;
+  --muted: #71717a;
+  color-scheme: light;
+}
+
+.dark {
+  --bg: #09090b;
+  --surface: #111113;
+  --elevated: #18181b;
+  --line: #27272a; /* خط شعري 1px */
+  --fg: #fafafa;
+  --muted: #a1a1aa;
+  color-scheme: dark;
+}
+
+html {
+  font-family: var(--font-sans);
+}
+
+body {
+  background-color: var(--bg);
+  color: var(--fg);
+  -webkit-font-smoothing: antialiased;
+  overscroll-behavior-y: none;
+}
+
+/* كل الأرقام والأسعار — أرقام جدولية ثابتة العرض */
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--line);
+  border-radius: 4px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::selection {
+  background: rgba(37, 99, 235, 0.25);
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+/* Drawer — يدخل من نهاية RTL (اليسار) */
+@keyframes drawer-in {
+  from {
+    transform: translateX(-28px);
+    opacity: 0;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
+.animate-drawer {
+  animation: drawer-in 0.18s ease-out;
+}
+
+/* صف فلاتر الأصناف الأفقي — بلا شريط تمرير */
+.no-scrollbar {
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
