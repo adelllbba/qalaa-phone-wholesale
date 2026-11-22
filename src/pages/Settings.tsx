@@ -16,13 +16,13 @@ import { db } from '../db/dexie';
 import { errMsg, setProfileActive, upsertProfile } from '../db/ops';
 import { useSettingsStore, DEFAULT_SETTINGS } from '../stores/settings';
 import { useSyncStore } from '../services/syncEngine';
-import { isSupabaseConfigured, createSecondaryClient } from '../lib/supabase';
+import { isSupabaseConfigured, createSecondaryClient, supabase } from '../lib/supabase';
 import { useAuthStore } from '../stores/auth';
 import { todayKey } from '../utils/format';
 import { ConfirmModal, Field, inputCls } from '../components/ui';
 import { cn } from '../utils/cn';
 
-type Tab = 'identity' | 'data' | 'sync' | 'team';
+type Tab = 'identity' | 'security' | 'data' | 'sync' | 'team';
 
 export function SettingsPage() {
   const [tab, setTab] = useState<Tab>('identity');
@@ -31,6 +31,7 @@ export function SettingsPage() {
 
   const tabs: Array<{ id: Tab; label: string }> = [
     { id: 'identity', label: 'هوية المتجر' },
+    { id: 'security', label: 'الأمان' },
     { id: 'data', label: 'البيانات والنسخ' },
     { id: 'sync', label: 'المزامنة السحابية' },
     ...(role === 'admin' ? [{ id: 'team' as Tab, label: 'فريق العمل' }] : []),
@@ -57,6 +58,7 @@ export function SettingsPage() {
       </div>
 
       {tab === 'identity' && <IdentityTab />}
+      {tab === 'security' && <SecurityTab />}
       {tab === 'data' && <DataTab />}
       {tab === 'sync' && <SyncTab />}
       {tab === 'team' && <TeamTab />}
@@ -165,6 +167,81 @@ function IdentityTab() {
           <p className="text-[9px] leading-relaxed">{form.receiptFooter}</p>
         </div>
       </div>
+    </div>
+  );
+}
+
+/* ==================== الأمان — تغيير كلمة المرور ==================== */
+
+function SecurityTab() {
+  const isDemo = useAuthStore((s) => s.isDemoMode);
+  const [newPass, setNewPass] = useState('');
+  const [confirmPass, setConfirmPass] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const changePassword = async () => {
+    if (newPass.length < 8) {
+      toast.error('كلمة المرور 8 أحرف على الأقل');
+      return;
+    }
+    if (newPass !== confirmPass) {
+      toast.error('التأكيد لا يطابق كلمة المرور');
+      return;
+    }
+    setBusy(true);
+    try {
+      const { error } = await supabase.auth.updateUser({ password: newPass });
+      if (error) throw new Error(error.message);
+      toast.success('تغيّرت كلمة المرور — استعملها في الدخول القادم على كل جهاز');
+      setNewPass('');
+      setConfirmPass('');
+    } catch (e) {
+      toast.error(errMsg(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="rounded-xl border border-line bg-surface p-4">
+      <h3 className="mb-1 text-sm font-bold">تغيير كلمة المرور</h3>
+      <p className="mb-3 text-[11px] leading-relaxed text-muted">
+        تُطبَّق فورًا على حسابك السحابي — الدخول القادم على أي جهاز يستعملها.
+      </p>
+      {isDemo ? (
+        <p className="rounded-md bg-warn/10 px-3 py-2 text-[11px] text-warn">
+          الوضع التجريبي المحلي بلا كلمة مرور — تغييرها يتطلب الدخول السحابي.
+        </p>
+      ) : (
+        <div className="space-y-3">
+          <Field label="كلمة المرور الجديدة *" hint="8 أحرف على الأقل — مزيج حروف وأرقام أقوى">
+            <input
+              type="password"
+              value={newPass}
+              onChange={(e) => setNewPass(e.target.value)}
+              dir="ltr"
+              className={inputCls}
+            />
+          </Field>
+          <Field label="تأكيد كلمة المرور *" error={confirmPass && newPass !== confirmPass ? 'التأكيد لا يطابق' : undefined}>
+            <input
+              type="password"
+              value={confirmPass}
+              onChange={(e) => setConfirmPass(e.target.value)}
+              dir="ltr"
+              className={inputCls}
+            />
+          </Field>
+          <button
+            type="button"
+            onClick={() => void changePassword()}
+            disabled={busy || newPass.length < 8 || newPass !== confirmPass}
+            className="flex h-9 w-full items-center justify-center rounded-md bg-primary text-[13px] font-bold text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+          >
+            تحديث كلمة المرور
+          </button>
+        </div>
+      )}
     </div>
   );
 }
