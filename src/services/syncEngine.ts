@@ -131,6 +131,7 @@ export const useSyncStore = create<SyncStoreState>()(
           await tryPush('clients');
           // المبيعات: مع مطاردة تصادم فهرس uq_sales_invoice_active بين الأجهزة —
           // لاحقة عشوائية على رقم الفاتورة ثم إعادة رفع واحدة (مراجعة ما قبل النشر HIGH)
+          // حسم فشل الرفع (تدقيق مستقل حرج): لا وسم synced ولا حذف tombstone إلا بعد نجاح
           const pendingSales = await db.sales.where('sync_status').anyOf(['pending', 'deleted']).toArray();
           if (pendingSales.length > 0) {
             const salesPayload = pendingSales.map((s) => ({
@@ -147,19 +148,25 @@ export const useSyncStore = create<SyncStoreState>()(
                     : `${s.invoice_number}-${Math.random().toString(36).slice(2, 4).toUpperCase()}`,
               }));
               salesResult = await supabase.from('sales').upsert(retagged);
-              // الأرقام المحلية تُحدَّث لتطابق ما رُفع (الطابعة التالية تعرض الرقم الجديد)
-              for (const s of retagged) {
-                if (s.sync_status !== 'deleted') {
-                  await db.sales.update(s.id, { invoice_number: s.invoice_number });
+              // الأرقام المحلية تُحدَّث فقط بعد نجاح الرفع الفعلي
+              if (!salesResult.error) {
+                for (const s of retagged) {
+                  if (s.sync_status !== 'deleted') {
+                    await db.sales.update(s.id, { invoice_number: s.invoice_number });
+                  }
                 }
               }
             }
-            if (salesResult.error) pushFailures.push(`sales: ${salesResult.error.message}`);
-            for (const s of pendingSales) {
-              if (s.sync_status === 'deleted') {
-                await db.sales.delete(s.id);
-              } else {
-                await db.sales.update(s.id, { sync_status: 'synced' });
+            if (salesResult.error) {
+              // الفشل: الصفوف تبقى pending/deleted — دليل إعادة المحاولة لا يُمحى
+              pushFailures.push(`sales: ${salesResult.error.message}`);
+            } else {
+              for (const s of pendingSales) {
+                if (s.sync_status === 'deleted') {
+                  await db.sales.delete(s.id);
+                } else {
+                  await db.sales.update(s.id, { sync_status: 'synced' });
+                }
               }
             }
           }
@@ -237,10 +244,12 @@ export const useSyncStore = create<SyncStoreState>()(
           }
 
           const remainingPending = await countPendingSync();
+          const totalFailures = pullFailures + pushFailures.length;
           set({
             status: remainingPending > 0 ? 'pending' : 'synced',
-            // الطابع يتقدم فقط بعد سحب كامل بلا أخطاء
-            lastSyncedAt: pullFailures === 0 ? syncTimestamp : get().lastSyncedAt,
+            // الطابع المائي: يتقدم فقط بعد دورة كاملة بلا أي فشل رفع أو سحب —
+            // وإلا تُفوَّت صفوف من الجداول الفاشلة عند المقارنة الزمنية القادمة
+            lastSyncedAt: totalFailures === 0 ? syncTimestamp : get().lastSyncedAt,
             pendingCount: remainingPending,
             errorMessage:
               pullFailures > 0

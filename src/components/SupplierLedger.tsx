@@ -47,25 +47,30 @@ export function SupplierLedger({ open, onClose, supplier }: SupplierLedgerProps)
   const [busy, setBusy] = useState(false);
 
   const entries = useMemo<LedgerEntry[]>(() => {
+    // استبعاد المحذوفات (tombstones) — مطابقة إعادة احتساب الرصيد (تدقيق مستقل)
     const list: LedgerEntry[] = [
-      ...purchases.map<LedgerEntry>((p) => ({
-        id: p.id,
-        kind: 'purchase',
-        at: p.created_at,
-        title: 'فاتورة شراء',
-        detail: `${formatNumber(p.items.length)} صنف · مدفوع ${formatDZD(p.paid_amount)}${p.remaining_amount > 0 ? ` · باقي ${formatDZD(p.remaining_amount)}` : ' · مسددة كاملة'}`,
-        amount: p.total,
-        balanceDelta: p.remaining_amount,
-      })),
-      ...payments.map<LedgerEntry>((p) => ({
-        id: p.id,
-        kind: 'payment',
-        at: p.created_at,
-        title: 'دفعة مسجلة',
-        detail: p.note || 'دفعة نقدية',
-        amount: p.amount,
-        balanceDelta: -p.amount,
-      })),
+      ...purchases
+        .filter((p) => p.sync_status !== 'deleted')
+        .map<LedgerEntry>((p) => ({
+          id: p.id,
+          kind: 'purchase',
+          at: p.created_at,
+          title: 'فاتورة شراء',
+          detail: `${formatNumber(p.items.length)} صنف · مدفوع ${formatDZD(p.paid_amount)}${p.remaining_amount > 0 ? ` · باقي ${formatDZD(p.remaining_amount)}` : ' · مسددة كاملة'}`,
+          amount: p.total,
+          balanceDelta: p.remaining_amount,
+        })),
+      ...payments
+        .filter((p) => p.sync_status !== 'deleted')
+        .map<LedgerEntry>((p) => ({
+          id: p.id,
+          kind: 'payment',
+          at: p.created_at,
+          title: 'دفعة مسجلة',
+          detail: p.note || 'دفعة نقدية',
+          amount: p.amount,
+          balanceDelta: -p.amount,
+        })),
     ];
     return list.sort((a, b) => b.at.localeCompare(a.at));
   }, [purchases, payments]);

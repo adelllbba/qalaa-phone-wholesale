@@ -1,0 +1,57 @@
+{
+  "checks": {
+    "a4ShowsCartonWithPieceQuantity": true,
+    "a4ExpectedOneCarton": false,
+    "userMarkupEscaped": true,
+    "zeroApplicationErrors": true,
+    "offlineReloadOpensDashboard": true,
+    "offlinePrintInvoked": true,
+    "offlinePrintContainsInvoice": true
+  },
+  "metrics": {
+    "domContentLoadedMs": 217,
+    "loadMs": 219,
+    "lcpMs": 508,
+    "longTaskCount": 1,
+    "longestTaskMs": 109
+  },
+  "print": [
+    {
+      "title": "فاتورة-QF-20261122-001",
+      "text": "قلعة فون — بيع بالجملة\nهاتف: 0550 00 00 00\nالجزائر — حي النصر، برج بوعريريج\nرقم الفاتورة:\nQF-20261122-001\nالتاريخ:\n22 نوفمبر، 01:27 م\nالعميل:\nعميل نقدي مباشر\nالصنف والكمية\tالإجمالي\n\n1. تدقيق <b>طباعة</b>\n12ق (1ك) × 4,200 د.ج\n\t50,400 د.ج\nالمجموع الفرعي:\n50,400 د.ج\nالإجمالي:\n50,400 د.ج\nالمدفوع:\n50,400 د.ج\nشكراً لتعاملكم معنا — البضاعة المباعة لا تُرد ولا تُستبدل بعد 48 ساعة",
+      "direction": "rtl",
+      "fontStatus": "loaded",
+      "fontLoaded": true,
+      "htmlLength": 3430,
+      "escapesUserMarkup": true,
+      "hasThermal80mm": true,
+      "hasA4": false,
+      "usesExternalGoogleFont": true,
+      "pdf": "reports/current-audit/thermal-80mm.pdf",
+      "pdfBytes": 31422
+    },
+    {
+      "title": "فاتورة-QF-20261122-001",
+      "text": "قلعة فون — بيع بالجملة\nالهاتف: 0550 00 00 00 · الجزائر — حي النصر، برج بوعريريج\nبيانات العميل\nعميل نقدي مباشر\nبيانات الفاتورة\nرقم: QF-20261122-001\nالتاريخ: 22 نوفمبر، 01:27 م\n#\tالصنف\tالوحدة\tالكمية\tسعر الوحدة\tالإجمالي\n1\tتدقيق <b>طباعة</b>\tكرطونة\t12\t4,200 د.ج\t50,400 د.ج\nالمجموع الفرعي\n50,400 د.ج\nالإجمالي\n50,400 د.ج\nالمدفوع\n50,400 د.ج\nتوقيع البائع\nتوقيع العميل\nشكراً لتعاملكم معنا — البضاعة المباعة لا تُرد ولا تُستبدل بعد 48 ساعة",
+      "direction": "rtl",
+      "fontStatus": "loaded",
+      "fontLoaded": true,
+      "htmlLength": 4240,
+      "escapesUserMarkup": true,
+      "hasThermal80mm": false,
+      "hasA4": true,
+      "usesExternalGoogleFont": true,
+      "pdf": "reports/current-audit/invoice-a4.pdf",
+      "pdfBytes": 30531
+    }
+  ],
+  "errors": [],
+  "offlinePrint": {
+    "title": "فاتورة-QF-20261122-001",
+    "text": "قلعة فون — بيع بالجملة\nهاتف: 0550 00 00 00\nالجزائر — حي النصر، برج بوعريريج\nرقم الفاتورة:\nQF-20261122-001\nالتاريخ:\n22 نوفمبر، 01:27 م\nالعميل:\nعميل نقدي مباشر\nالصنف والكمية\tالإجمالي\n\n1. تدقيق <b>طباعة</b>\n12ق (1ك) × 4,200 د.ج\n\t50,400 د.ج\nالمجموع الفرعي:\n50,400 د.ج\nالإجمالي:\n50,400 د.ج\nالمدفوع:\n50,400 د.ج\nشكراً لتعاملكم معنا — البضاعة المباعة لا تُرد ولا تُستبدل بعد 48 ساعة",
+    "fontStatus": "loaded",
+    "fontLoaded": true,
+    "usesExternalGoogleFont": true,
+    "newConsoleErrors": []
+  }
+}

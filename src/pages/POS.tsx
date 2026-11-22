@@ -69,12 +69,13 @@ export function POSPage() {
   const paidN = num(paid);
   const remaining = round2(Math.max(0, total - paidN));
   // صافي ربح الفاتورة — الأسطر اليدوية مستثناة (تكلفتها مجهولة، قرار المستشار)
+  // والخصم يُخصم من الربح المعروض بمطابقة معادلة الحفظ في ops.ts (تدقيق مستقل)
   const totalProfit = round2(
     cartLines.reduce(
       (a, l) =>
         l.line.product ? a + (l.price - l.line.product.cost_price) * l.pieces : a,
       0,
-    ),
+    ) - discountN,
   );
   const projectedDebt = selectedClient ? round2(selectedClient.total_debt + remaining) : 0;
   const overLimit = selectedClient && selectedClient.credit_limit > 0 && projectedDebt > selectedClient.credit_limit;

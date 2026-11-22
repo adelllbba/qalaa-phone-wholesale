@@ -39,16 +39,29 @@ export default function App() {
     return cleanup;
   }, []);
 
-  // إعادة اشتقاق الجلسة من المصدر الحقيقي عند توفر السحابة — ثقة محدودة بـ localStorage
+  // إعادة اشتقاق الجلسة والملف الشخصي من المصدر الحقيقي (تدقيق مستقل عالٍ):
+  // جلسة بلا ملف فعّال = خروج — ولا ثقة بدور محفوظ في localStorage
   useEffect(() => {
     if (!isSupabaseConfigured) return;
-    void supabase.auth.getSession().then(({ data: { session } }) => {
-      if (!session && useAuthStore.getState().isAuthenticated) {
-        void useAuthStore.getState().logout();
-      } else if (session) {
-        // جلسة صالحة عند الإقلاع — سحب فوري لأي تحديثات جاءت من الأجهزة الأخرى
-        void useSyncStore.getState().syncNow();
+    void supabase.auth.getSession().then(async ({ data: { session } }) => {
+      if (!session) {
+        if (useAuthStore.getState().isAuthenticated) void useAuthStore.getState().logout();
+        return;
       }
+      // إعادة قراءة الملف: الدور والتفعيل من الخادم لا من المحفوظ
+      const { data: profile } = await supabase
+        .from('profiles')
+        .select('role, is_active')
+        .eq('id', session.user.id)
+        .single();
+      const st = useAuthStore.getState();
+      if (!profile || profile.is_active === false) {
+        void st.logout();
+        return;
+      }
+      if (st.role !== profile.role) st.setRole(profile.role as Role);
+      // جلسة صالحة وملف فعّال — سحب فوري لأي تحديثات جاءت من الأجهزة الأخرى
+      void useSyncStore.getState().syncNow();
     });
   }, []);
 

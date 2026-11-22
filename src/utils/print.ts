@@ -38,7 +38,13 @@ function printDocument({ title, htmlContent, styles }: PrintDocOptions): void {
         <meta charset="utf-8" />
         <title>${esc(title)}</title>
         <style>
-          @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600;700&display=swap');
+          /* الخط من حزم التطبيق نفسها (نفس الأصل) — لا اعتماد على Google Fonts
+             ولا مهلة ثابتة: انتظار document.fonts.ready بمهلة احتياطية (تدقيق مستقل) */
+          @font-face {
+            font-family: 'IBM Plex Sans Arabic';
+            src: local('IBM Plex Sans Arabic'), local('IBM Plex Sans Arabic Arabic');
+            font-weight: 400 700;
+          }
           * {
             box-sizing: border-box;
             margin: 0;
@@ -67,8 +73,10 @@ function printDocument({ title, htmlContent, styles }: PrintDocOptions): void {
   `);
   doc.close();
 
-  // انتظار اكتمال تحميل المحتوى والخطوط
-  setTimeout(() => {
+  // انتظار الخطوط (document.fonts.ready) بمهلة احتياطية 3 ثوانٍ — ثم الطباعة
+  const win = iframe.contentWindow;
+  void (win?.document as Document & { fonts?: FontFaceSet })?.fonts?.ready.catch(() => undefined);
+  const printNow = () => {
     try {
       iframe.contentWindow?.focus();
       iframe.contentWindow?.print();
@@ -82,7 +90,13 @@ function printDocument({ title, htmlContent, styles }: PrintDocOptions): void {
         }
       }, 1000);
     }
-  }, 250);
+  };
+  const fontsReady = (win?.document as Document & { fonts?: FontFaceSet })?.fonts?.ready;
+  if (fontsReady) {
+    fontsReady.then(() => setTimeout(printNow, 120)).catch(() => setTimeout(printNow, 800));
+  } else {
+    setTimeout(printNow, 800);
+  }
 }
 
 /* ============================================================
@@ -233,13 +247,16 @@ export function printA4Invoice(sale: Sale, client: Client | null, settings: Stor
 
   const itemsHtml = sale.items
     .map((item, idx) => {
-      const unitText = item.qty_cartons ? 'كرطونة' : 'قطعة';
+      // الجدول بالقطع دائمًا (المعادلة: القطع × سعر القطعة) — عدد الكراتين ملاحظة مستقلة
       const lineTotal = item.qty * item.unit_price;
+      const cartonNote = item.qty_cartons
+        ? ` <span style="font-size: 9px; color: #333;">(${formatNumber(item.qty_cartons)} كرطونة)</span>`
+        : '';
       return `
         <tr>
           <td class="num">${idx + 1}</td>
-          <td style="text-align: start;">${esc(item.name)}</td>
-          <td>${unitText}</td>
+          <td style="text-align: start;">${esc(item.name)}${cartonNote}</td>
+          <td>قطعة</td>
           <td class="num">${formatNumber(item.qty)}</td>
           <td class="num">${formatDZD(item.unit_price)}</td>
           <td class="num bold">${formatDZD(lineTotal)}</td>
@@ -342,7 +359,7 @@ export function printPaymentReceipt(
     <div class="divider"></div>
     <div class="banner num">${formatDZD(payment.amount)}</div>
     ${payment.note ? `<div class="flex-between"><span>ملاحظة:</span><span>${esc(payment.note)}</span></div>` : ''}
-    <div class="flex-between"><span>الدين المتبقي بعد الدفعة:</span><span class="num bold">${formatDZD(clientNewDebt)}</span></div>
+    <div class="flex-between"><span>الرصيد الحالي:</span><span class="num bold">${formatDZD(clientNewDebt)}</span></div>
 
     <div class="divider"></div>
     <div class="footer">${esc(settings.receiptFooter)}</div>
@@ -387,7 +404,7 @@ export function printSupplierPaymentReceipt(
     <div class="divider"></div>
     <div class="banner num">${formatDZD(payment.amount)}</div>
     ${payment.note ? `<div class="flex-between"><span>ملاحظة:</span><span>${esc(payment.note)}</span></div>` : ''}
-    <div class="flex-between"><span>رصيد المورد بعد الدفعة:</span><span class="num bold">${formatDZD(supplierNewBalance)}</span></div>
+    <div class="flex-between"><span>الرصيد الحالي:</span><span class="num bold">${formatDZD(supplierNewBalance)}</span></div>
 
     <div class="divider"></div>
     <div class="footer">${esc(settings.receiptFooter)}</div>

@@ -22,7 +22,7 @@ export function LoginPage() {
   };
 
   return (
-    <div className="flex min-h-dvh items-center justify-center bg-bg px-4">
+    <main className="flex min-h-dvh items-center justify-center bg-bg px-4">
       <div className="w-full max-w-sm">
         {/* الهوية */}
         <div className="mb-8 text-center">
@@ -112,6 +112,6 @@ export function LoginPage() {
           قلعة فون — نظام محلي دائم (Offline-First) محمي ومزامن سحابياً
         </p>
       </div>
-    </div>
+    </main>
   );
 }

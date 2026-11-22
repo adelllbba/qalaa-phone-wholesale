@@ -86,6 +86,9 @@ export const useAuthStore = create<AuthState>()(
               }
               role = localProf.role;
               name = localProf.full_name || name;
+            } else {
+              // لا ملف بعيد ولا محلي = حساب بلا تفويض — رفض صريح (تدقيق مستقل عالي)
+              return { success: false, error: 'لا ملف شخصي لهذا الحساب — أنشئه من لوحة المدير أولًا' };
             }
           }
 
