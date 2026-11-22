@@ -8,6 +8,7 @@ import { Dashboard } from './pages/Dashboard';
 import { POSPage } from './pages/POS';
 import { useUIStore } from './stores/ui';
 import { useAuthStore } from './stores/auth';
+import type { Role } from './db/dexie';
 import { initSyncListeners, useSyncStore } from './services/syncEngine';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
 
