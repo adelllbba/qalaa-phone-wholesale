@@ -175,6 +175,11 @@ db.version(1).stores({
   purchases: 'id, supplier_id, created_at, updated_at, sync_status',
 });
 
+// الإصدار 2: فهرسة sync_status على profiles — يشترطها رفع الملفات الشخصية في المزامنة
+db.version(2).stores({
+  profiles: 'id, role, is_active, updated_at, sync_status',
+});
+
 /** عدد السجلات المعلّقة المزامنة (شاملة tombstones) — يغذّي حبة الحالة في الهيدر */
 export async function countPendingSync(): Promise<number> {
   const tables = [db.categories, db.products, db.suppliers, db.clients, db.sales, db.payments, db.purchases];
