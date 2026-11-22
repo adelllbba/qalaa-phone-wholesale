@@ -41,7 +41,8 @@ export default function App() {
   }, []);
 
   // إعادة اشتقاق الجلسة والملف الشخصي من المصدر الحقيقي (تدقيق مستقل عالٍ):
-  // جلسة بلا ملف فعّال = خروج — ولا ثقة بدور محفوظ في localStorage
+  // جلسة بلا ملف فعّال = خروج — لكن خطأ الشبكة أثناء الإقلاع لا يطرد مستخدمًا
+  // بجلسة محفوظة (واقع الاتصال في الجزائر — قرار المجلس)
   useEffect(() => {
     if (!isSupabaseConfigured) return;
     void supabase.auth.getSession().then(async ({ data: { session } }) => {
@@ -50,13 +51,18 @@ export default function App() {
         return;
       }
       // إعادة قراءة الملف: الدور والتفعيل من الخادم لا من المحفوظ
-      const { data: profile } = await supabase
+      const { data: profile, error: profileError } = await supabase
         .from('profiles')
         .select('role, is_active')
         .eq('id', session.user.id)
         .single();
       const st = useAuthStore.getState();
+      if (profileError) {
+        // خطأ شبكة/خدمة — الجلسة المحفوظة تبقى (أوفلاين متسامح) والمزامنة تعيد المحاولة
+        return;
+      }
       if (!profile || profile.is_active === false) {
+        // الصف غائب فعلاً أو الحساب موقوف — خروج صريح
         void st.logout();
         return;
       }

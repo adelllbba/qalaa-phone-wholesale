@@ -81,7 +81,7 @@ export const useAuthStore = create<AuthState>()(
             // فحص محلي في Dexie
             const localProf = await db.profiles.get(data.user.id);
             if (localProf) {
-              if (!localProf.is_active) {
+              if (localProf.is_active === false) {
                 return { success: false, error: 'هذا الحساب موقوف — راجع مدير المتجر' };
               }
               role = localProf.role;

@@ -17,21 +17,24 @@ function SyncPill() {
   const syncNow = useSyncStore((s) => s.syncNow);
   const errorMessage = useSyncStore((s) => s.errorMessage);
 
-  const label =
-    status === 'syncing'
-      ? 'جارٍ المزامنة…'
-      : status === 'error'
-        ? 'خطأ مزامنة'
-        : status === 'offline'
-          ? 'أوفلاين — محفوظ محليًا'
-          : pending === undefined
-            ? 'جارٍ الفحص…'
-            : pending === 0
-              ? 'متزامن'
-              : `بانتظار المزامنة (${pending})`;
+  // الخطأ له الأولوية في العرض — لا «متزامن» فوق بيانات ناقصة (تدقيق مستقل)
+  const showError = status === 'error' || (errorMessage !== null && status !== 'offline');
 
-  const tone =
-    status === 'error'
+  const label = showError
+    ? (errorMessage ?? 'خطأ مزامنة')
+    : status === 'syncing'
+      ? 'جارٍ المزامنة…'
+      : status === 'offline'
+        ? 'أوفلاين — محفوظ محليًا'
+        : pending === undefined
+          ? 'جارٍ الفحص…'
+          : pending === 0
+            ? 'متزامن'
+            : `بانتظار المزامنة (${pending})`;
+
+  const tone = showError
+    ? 'border-debt/40 text-debt'
+    : status === 'error'
       ? 'border-debt/40 text-debt'
       : status === 'offline'
         ? 'border-line text-muted'
@@ -41,8 +44,9 @@ function SyncPill() {
             ? 'border-warn/40 text-warn'
             : 'border-line text-muted';
 
-  const dot =
-    status === 'error'
+  const dot = showError
+    ? 'bg-debt'
+    : status === 'error'
       ? 'bg-debt'
       : status === 'syncing'
         ? 'animate-pulse bg-primary'
