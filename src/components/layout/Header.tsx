@@ -34,25 +34,21 @@ function SyncPill() {
 
   const tone = showError
     ? 'border-debt/40 text-debt'
-    : status === 'error'
-      ? 'border-debt/40 text-debt'
-      : status === 'offline'
-        ? 'border-line text-muted'
-        : status === 'syncing'
-          ? 'border-primary/40 text-primary'
-          : pending !== undefined && pending > 0
-            ? 'border-warn/40 text-warn'
-            : 'border-line text-muted';
+    : status === 'offline'
+      ? 'border-line text-muted'
+      : status === 'syncing'
+        ? 'border-primary/40 text-primary'
+        : pending !== undefined && pending > 0
+          ? 'border-warn/40 text-warn'
+          : 'border-line text-muted';
 
   const dot = showError
     ? 'bg-debt'
-    : status === 'error'
-      ? 'bg-debt'
-      : status === 'syncing'
-        ? 'animate-pulse bg-primary'
-        : pending !== undefined && pending > 0
-          ? 'animate-pulse bg-warn'
-          : 'bg-profit';
+    : status === 'syncing'
+      ? 'animate-pulse bg-primary'
+      : pending !== undefined && pending > 0
+        ? 'animate-pulse bg-warn'
+        : 'bg-profit';
 
   return (
     <button
