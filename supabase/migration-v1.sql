@@ -272,9 +272,6 @@ create policy "profiles_admin_manage" on public.profiles
   for all to authenticated using (public.is_admin()) with check (public.is_admin());
 
 -- تنظيف سياسات قديمة إن وُجدت
-drop policy if exists "profiles_select_self" on public.profiles;
-drop policy if exists "profiles_update_self" on public.profiles;
-drop policy if exists "profiles_admin_manage" on public.profiles;
 drop policy if exists "categories_rw" on public.categories;
 drop policy if exists "products_rw" on public.products;
 drop policy if exists "suppliers_rw" on public.suppliers;

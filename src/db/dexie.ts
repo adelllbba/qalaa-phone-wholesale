@@ -180,9 +180,18 @@ db.version(2).stores({
   profiles: 'id, role, is_active, updated_at, sync_status',
 });
 
-/** عدد السجلات المعلّقة المزامنة (شاملة tombstones) — يغذّي حبة الحالة في الهيدر */
+/** عدد السجلات المعلّقة المزامنة (شاملة tombstones وprofiles) — يغذّي حبة الحالة في الهيدر */
 export async function countPendingSync(): Promise<number> {
-  const tables = [db.categories, db.products, db.suppliers, db.clients, db.sales, db.payments, db.purchases];
+  const tables = [
+    db.categories,
+    db.products,
+    db.suppliers,
+    db.clients,
+    db.sales,
+    db.payments,
+    db.purchases,
+    db.profiles,
+  ];
   const counts = await Promise.all(
     tables.map((t) => t.where('sync_status').anyOf(['pending', 'deleted']).count()),
   );

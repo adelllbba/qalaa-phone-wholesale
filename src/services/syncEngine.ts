@@ -96,23 +96,31 @@ export const useSyncStore = create<SyncStoreState>()(
 
           // ============================================================
           // 1. الرفع (PUSH) — بترتيب التبعيات
+          // عزل الفشل لكل جدول (المجلس): فشل جدول لا يحجب بقية الرفع ولا السحب —
+          // الإخفاقات تُجمَع وتُعرض، والصفوف الفاشلة تبقى pending لإعادة المحاولة
           // ============================================================
-          await pushTable(
-            'categories',
-            await db.categories.where('sync_status').anyOf(['pending', 'deleted']).toArray(),
-          );
-          await pushTable(
-            'suppliers',
-            await db.suppliers.where('sync_status').anyOf(['pending', 'deleted']).toArray(),
-          );
-          await pushTable(
-            'products',
-            await db.products.where('sync_status').anyOf(['pending', 'deleted']).toArray(),
-          );
-          await pushTable(
-            'clients',
-            await db.clients.where('sync_status').anyOf(['pending', 'deleted']).toArray(),
-          );
+          const pushFailures: string[] = [];
+
+          const pendingOf = async (
+            t: 'categories' | 'suppliers' | 'products' | 'clients' | 'sales' | 'purchases' | 'payments' | 'profiles',
+          ) => db[t].where('sync_status').anyOf(['pending', 'deleted']).toArray();
+
+          const tryPush = async (
+            table: 'categories' | 'suppliers' | 'products' | 'clients' | 'sales' | 'purchases' | 'payments' | 'profiles',
+          ): Promise<void> => {
+            try {
+              const rows = await pendingOf(table);
+              await pushTable(table, rows);
+            } catch (e) {
+              pushFailures.push(`${table}: ${e instanceof Error ? e.message : 'خطأ'}`);
+              if (import.meta.env.DEV) console.warn(`فشل رفع ${table}:`, e);
+            }
+          };
+
+          await tryPush('categories');
+          await tryPush('suppliers');
+          await tryPush('products');
+          await tryPush('clients');
           // المبيعات: مع مطاردة تصادم فهرس uq_sales_invoice_active بين الأجهزة —
           // لاحقة عشوائية على رقم الفاتورة ثم إعادة رفع واحدة (مراجعة ما قبل النشر HIGH)
           const pendingSales = await db.sales.where('sync_status').anyOf(['pending', 'deleted']).toArray();
@@ -138,7 +146,7 @@ export const useSyncStore = create<SyncStoreState>()(
                 }
               }
             }
-            if (salesResult.error) throw new Error(`خطأ مزامنة المبيعات: ${salesResult.error.message}`);
+            if (salesResult.error) pushFailures.push(`sales: ${salesResult.error.message}`);
             for (const s of pendingSales) {
               if (s.sync_status === 'deleted') {
                 await db.sales.delete(s.id);
@@ -147,18 +155,9 @@ export const useSyncStore = create<SyncStoreState>()(
               }
             }
           }
-          await pushTable(
-            'purchases',
-            await db.purchases.where('sync_status').anyOf(['pending', 'deleted']).toArray(),
-          );
-          await pushTable(
-            'payments',
-            await db.payments.where('sync_status').anyOf(['pending', 'deleted']).toArray(),
-          );
-          await pushTable(
-            'profiles',
-            await db.profiles.where('sync_status').anyOf(['pending', 'deleted']).toArray(),
-          );
+          await tryPush('purchases');
+          await tryPush('payments');
+          await tryPush('profiles');
 
           // ============================================================
           // 2. السحب (PULL) — حرس الطابع المائي: لا تقدم مع أي فشل
@@ -235,7 +234,12 @@ export const useSyncStore = create<SyncStoreState>()(
             // الطابع يتقدم فقط بعد سحب كامل بلا أخطاء
             lastSyncedAt: pullFailures === 0 ? syncTimestamp : get().lastSyncedAt,
             pendingCount: remainingPending,
-            errorMessage: pullFailures > 0 ? `تعذر سحب ${pullFailures} جدول — سيعاد المحاولة` : null,
+            errorMessage:
+              pullFailures > 0
+                ? `تعذر سحب ${pullFailures} جدول — سيعاد المحاولة`
+                : pushFailures.length > 0
+                  ? `فشل رفع: ${pushFailures.length} جدول — سيعاد المحاولة`
+                  : null,
           });
         } catch (err: unknown) {
           const msg = err instanceof Error ? err.message : 'فشلت المزامنة';
