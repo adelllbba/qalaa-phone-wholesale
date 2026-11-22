@@ -2,6 +2,17 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { db, countPendingSync, type SyncStatus } from '../db/dexie';
+
+/** أسماء الجداول الثمانية القابلة للمزامنة */
+type SyncTableName =
+  | 'categories'
+  | 'suppliers'
+  | 'products'
+  | 'clients'
+  | 'sales'
+  | 'purchases'
+  | 'payments'
+  | 'profiles';
 import { recomputeClientDebt, recomputeSupplierBalance } from '../db/ops';
 
 export type SyncState = 'synced' | 'syncing' | 'pending' | 'offline' | 'error';
@@ -101,16 +112,13 @@ export const useSyncStore = create<SyncStoreState>()(
           // ============================================================
           const pushFailures: string[] = [];
 
-          const pendingOf = async (
-            t: 'categories' | 'suppliers' | 'products' | 'clients' | 'sales' | 'purchases' | 'payments' | 'profiles',
-          ) => db[t].where('sync_status').anyOf(['pending', 'deleted']).toArray();
+          const pendingOf = async (t: SyncTableName) =>
+            db[t].where('sync_status').anyOf(['pending', 'deleted']).toArray();
 
-          const tryPush = async (
-            table: 'categories' | 'suppliers' | 'products' | 'clients' | 'sales' | 'purchases' | 'payments' | 'profiles',
-          ): Promise<void> => {
+          const tryPush = async (table: SyncTableName): Promise<void> => {
             try {
               const rows = await pendingOf(table);
-              await pushTable(table, rows);
+              await pushTable(table as 'categories' | 'suppliers' | 'products' | 'clients' | 'sales' | 'purchases' | 'payments' | 'profiles', rows as never[]);
             } catch (e) {
               pushFailures.push(`${table}: ${e instanceof Error ? e.message : 'خطأ'}`);
               if (import.meta.env.DEV) console.warn(`فشل رفع ${table}:`, e);
