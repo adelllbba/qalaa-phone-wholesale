@@ -2,7 +2,6 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { db, type Role } from '../db/dexie';
-import { useUIStore } from './ui';
 import { useSyncStore } from '../services/syncEngine';
 
 export interface AuthUser {
@@ -104,12 +103,6 @@ export const useAuthStore = create<AuthState>()(
             isDemoMode: false,
           });
 
-          // إذا كان مساعدًا، فرض وضع الخصوصية دائمًا
-          if (role === 'assistant') {
-            useUIStore.getState().togglePrivacy?.();
-            if (!useUIStore.getState().privacyMode) useUIStore.getState().togglePrivacy();
-          }
-
           // مزامنة فورية عند الدخول — أول سحب للبيانات بلا انتظار الـ60 ثانية
           void useSyncStore.getState().syncNow();
 
@@ -136,9 +129,6 @@ export const useAuthStore = create<AuthState>()(
           isDemoMode: true,
         });
 
-        if (role === 'assistant') {
-          if (!useUIStore.getState().privacyMode) useUIStore.getState().togglePrivacy();
-        }
       },
 
       setRole: (role: Role) => {
@@ -146,9 +136,6 @@ export const useAuthStore = create<AuthState>()(
           role,
           user: s.user ? { ...s.user, role } : null,
         }));
-        if (role === 'assistant' && !useUIStore.getState().privacyMode) {
-          useUIStore.getState().togglePrivacy();
-        }
       },
 
       logout: async () => {
@@ -169,11 +156,6 @@ export const useAuthStore = create<AuthState>()(
     }),
     {
       name: 'qalaa-auth',
-      onRehydrateStorage: () => (state) => {
-        if (state?.role === 'assistant' && !useUIStore.getState().privacyMode) {
-          useUIStore.getState().togglePrivacy();
-        }
-      },
     },
   ),
 );

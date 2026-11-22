@@ -1,5 +1,5 @@
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Eye, EyeOff, LogOut, Moon, Sun } from 'lucide-react';
+import { LogOut, Moon, Sun } from 'lucide-react';
 import { countPendingSync } from '../../db/dexie';
 import { useUIStore } from '../../stores/ui';
 import { useAuthStore } from '../../stores/auth';
@@ -100,9 +100,6 @@ function HeaderButton({
 export function Header({ title }: HeaderProps) {
   const theme = useUIStore((s) => s.theme);
   const toggleTheme = useUIStore((s) => s.toggleTheme);
-  const privacyMode = useUIStore((s) => s.privacyMode);
-  const togglePrivacy = useUIStore((s) => s.togglePrivacy);
-  const role = useAuthStore((s) => s.role);
   const logout = useAuthStore((s) => s.logout);
   const userName = useAuthStore((s) => s.user?.name);
 
@@ -112,24 +109,6 @@ export function Header({ title }: HeaderProps) {
 
       <div className="flex items-center gap-2">
         <SyncPill />
-
-        {/* المساعد: الخصوصية مفروضة عليه دائمًا — شارة بلا زر تفعيل */}
-        {role === 'assistant' ? (
-          <span
-            className="flex h-8 w-8 items-center justify-center rounded-md border border-primary/40 bg-primary/10 text-primary"
-            title="وضع الخصوصية مفروض على المساعد"
-          >
-            <EyeOff className="h-4 w-4" />
-          </span>
-        ) : (
-          <HeaderButton
-            onClick={togglePrivacy}
-            title={privacyMode ? 'إيقاف وضع الخصوصية' : 'تفعيل وضع الخصوصية — إخفاء المبالغ'}
-            active={privacyMode}
-          >
-            {privacyMode ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-          </HeaderButton>
-        )}
 
         <HeaderButton
           onClick={toggleTheme}
