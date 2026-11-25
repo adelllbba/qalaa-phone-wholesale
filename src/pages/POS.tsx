@@ -8,6 +8,7 @@ import { formatDZD, formatNumber } from '../utils/format';
 import { SensitiveAmount } from '../components/SensitiveAmount';
 import { ClientDrawer } from '../components/ClientDrawer';
 import { SaleSuccessModal } from '../components/SaleSuccessModal';
+import { useAuthStore } from '../stores/auth';
 import { cn } from '../utils/cn';
 
 interface CartLine {
@@ -30,11 +31,14 @@ export function POSPage() {
   const products = useLiveQuery(() => db.products.toArray(), [], [] as Product[]);
   const clients = useLiveQuery(() => db.clients.toArray(), [], [] as Client[]);
 
+  const role = useAuthStore((s) => s.role);
+  const user = useAuthStore((s) => s.user);
   const [search, setSearch] = useState('');
   const [cart, setCart] = useState<CartLine[]>([]);
   const [clientId, setClientId] = useState<string>('');
   const [discount, setDiscount] = useState('0');
   const [paid, setPaid] = useState('0');
+  const [allowOverLimit, setAllowOverLimit] = useState(false);
   const [saving, setSaving] = useState(false);
   const [walkInName, setWalkInName] = useState('');
   const [addClientOpen, setAddClientOpen] = useState(false);
@@ -78,8 +82,14 @@ export function POSPage() {
     ) - discountN,
   );
   const projectedDebt = selectedClient ? round2(selectedClient.total_debt + remaining) : 0;
-  const overLimit = selectedClient && selectedClient.credit_limit > 0 && projectedDebt > selectedClient.credit_limit;
-  const canSave = cart.length > 0 && total > 0 && paidN >= 0 && paidN <= total;
+  const overLimit = Boolean(
+    selectedClient &&
+      remaining > 0 &&
+      selectedClient.credit_limit > 0 &&
+      projectedDebt > selectedClient.credit_limit,
+  );
+  const creditBlocked = overLimit && (role !== 'admin' || !allowOverLimit);
+  const canSave = cart.length > 0 && total > 0 && paidN >= 0 && paidN <= total && !creditBlocked;
 
   const addToCart = (p: Product) => {
     lineCounter.current += 1;
@@ -149,6 +159,8 @@ export function POSPage() {
         ),
         discount: discountN,
         paid_amount: paidN,
+        allowOverLimit: role === 'admin' && allowOverLimit,
+        actor: user ? { id: user.id, role } : undefined,
       });
       const newDebt = selectedClient ? round2(selectedClient.total_debt + result.sale.remaining_amount) : 0;
       setSuccess({ sale: result.sale, client: selectedClient, newDebt, warnings: result.warnings });
@@ -157,6 +169,7 @@ export function POSPage() {
       setDiscount('0');
       setPaid('0');
       setClientId('');
+      setAllowOverLimit(false);
       searchRef.current?.focus();
     } catch (e) {
       toast.error(errMsg(e));
@@ -198,10 +211,17 @@ export function POSPage() {
               // Enter مع مطابقة SKU تامة تضيف المنتج مباشرة
             }}
             onKeyDown={(e) => {
-              if (e.key === 'Enter') {
+              if (e.key === 'Enter' && q) {
+                e.preventDefault();
                 const exact = activeProducts.find((p) => p.sku && p.sku.toLowerCase() === q);
                 if (exact) {
                   addToCart(exact);
+                  setSearch('');
+                } else if (results.length === 1) {
+                  addToCart(results[0]);
+                  setSearch('');
+                } else if (results.length === 0) {
+                  toast.error(`لا يوجد منتج بالرمز أو الاسم «${search.trim()}»`);
                   setSearch('');
                 }
               }
@@ -280,21 +300,40 @@ export function POSPage() {
             </button>
           </div>
           {selectedClient && (
-            <div
-              className={cn(
-                'mt-2 flex items-center justify-between rounded-md px-2.5 py-1.5 text-[11px] font-medium',
-                overLimit ? 'bg-debt/10 text-debt' : 'bg-elevated text-muted',
-              )}
-            >
-              <span className="num">
-                الدين الحالي: <SensitiveAmount value={selectedClient.total_debt} className="text-[11px]" />
-                {selectedClient.credit_limit > 0 && ` · السقف: ${formatDZD(selectedClient.credit_limit)}`}
-              </span>
-              {remaining > 0 && (
+            <div className="mt-2 space-y-1.5">
+              <div
+                className={cn(
+                  'flex items-center justify-between rounded-md px-2.5 py-1.5 text-[11px] font-medium',
+                  overLimit ? 'bg-debt/10 text-debt' : 'bg-elevated text-muted',
+                )}
+              >
                 <span className="num">
-                  الدين بعد هذه الفاتورة: <SensitiveAmount value={projectedDebt} className="text-[11px] font-bold" />
-                  {overLimit && ' ⚠ تجاوز السقف'}
+                  الدين الحالي: <SensitiveAmount value={selectedClient.total_debt} className="text-[11px]" />
+                  {selectedClient.credit_limit > 0 && ` · السقف: ${formatDZD(selectedClient.credit_limit)}`}
                 </span>
+                {remaining > 0 && (
+                  <span className="num">
+                    الدين بعد هذه الفاتورة: <SensitiveAmount value={projectedDebt} className="text-[11px] font-bold" />
+                    {overLimit && ' ⚠ تجاوز السقف'}
+                  </span>
+                )}
+              </div>
+              {overLimit && (
+                role === 'admin' ? (
+                  <label className="flex cursor-pointer items-center gap-2 rounded-md border border-debt/30 bg-debt/5 px-2.5 py-1.5 text-[11px] font-semibold text-debt">
+                    <input
+                      type="checkbox"
+                      checked={allowOverLimit}
+                      onChange={(e) => setAllowOverLimit(e.target.checked)}
+                      className="accent-debt"
+                    />
+                    اعتماد المدير: السماح بتجاوز سقف الدين لهذه الفاتورة
+                  </label>
+                ) : (
+                  <p className="rounded-md border border-debt/30 bg-debt/5 px-2.5 py-1.5 text-[11px] font-semibold text-debt">
+                    ممنوع: تجاوز سقف الدين غير مسموح للمساعد — ارفع المدفوع أو استعن بالمدير.
+                  </p>
+                )
               )}
             </div>
           )}

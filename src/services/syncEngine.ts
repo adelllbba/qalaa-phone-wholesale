@@ -2,20 +2,83 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { db, countPendingSync, type SyncStatus } from '../db/dexie';
+import { recomputeClientDebt, recomputeProductStock, recomputeSupplierBalance } from '../db/ops';
+import { useAuthStore } from '../stores/auth';
 
-/** أسماء الجداول الثمانية القابلة للمزامنة */
-type SyncTableName =
+export type SyncState = 'synced' | 'syncing' | 'pending' | 'offline' | 'error';
+
+export type SyncTableName =
   | 'categories'
   | 'suppliers'
   | 'products'
+  | 'stock_moves'
   | 'clients'
   | 'sales'
   | 'purchases'
   | 'payments'
+  | 'audit_logs'
   | 'profiles';
-import { recomputeClientDebt, recomputeSupplierBalance } from '../db/ops';
 
-export type SyncState = 'synced' | 'syncing' | 'pending' | 'offline' | 'error';
+export interface RemoteSyncRow {
+  id: string;
+  updated_at?: string;
+  server_updated_at?: string;
+  sync_status: SyncStatus;
+  [key: string]: unknown;
+}
+
+/**
+ * دمج صفوف السحب بأمان — لا يدهس العمل المحلي غير المرفوع (pending/deleted)
+ * ولا يطبّق الحذف البعيد على صف محلي معدّل محليًا.
+ * مُصدّرة للاختبار الآلي.
+ */
+export async function applyPulledRows(
+  tableName: SyncTableName,
+  remoteRows: RemoteSyncRow[],
+): Promise<{ applied: number; maxServerTs: string | null }> {
+  const tableObj = (
+    db as unknown as Record<
+      string,
+      {
+        get: (id: string) => Promise<{ updated_at?: string; sync_status?: SyncStatus } | undefined>;
+        put: (row: unknown) => Promise<unknown>;
+        delete: (id: string) => Promise<unknown>;
+      }
+    >
+  )[tableName];
+
+  if (!tableObj) return { applied: 0, maxServerTs: null };
+
+  let applied = 0;
+  let maxServerTs: string | null = null;
+
+  for (const raw of remoteRows) {
+    const serverTs = raw.server_updated_at;
+    if (typeof serverTs === 'string' && (!maxServerTs || serverTs > maxServerTs)) {
+      maxServerTs = serverTs;
+    }
+
+    const { server_updated_at: _srv, ...row } = raw;
+    const local = await tableObj.get(row.id);
+
+    // الحماية الحاسمة: لا تدهس أي سجل محلي غير مزامن (pending أو deleted)
+    if (local && (local.sync_status === 'pending' || local.sync_status === 'deleted')) {
+      continue;
+    }
+
+    if (row.sync_status === 'deleted') {
+      if (local && (!local.updated_at || !row.updated_at || row.updated_at >= local.updated_at)) {
+        await tableObj.delete(row.id);
+        applied += 1;
+      }
+    } else if (!local || !local.updated_at || (row.updated_at && row.updated_at >= local.updated_at)) {
+      await tableObj.put({ ...row, sync_status: 'synced' as SyncStatus });
+      applied += 1;
+    }
+  }
+
+  return { applied, maxServerTs };
+}
 
 interface SyncStoreState {
   status: SyncState;
@@ -24,6 +87,7 @@ interface SyncStoreState {
   isOnline: boolean;
   errorMessage: string | null;
   setPendingCount: (count: number) => void;
+  resetWatermark: () => void;
   syncNow: () => Promise<void>;
 }
 
@@ -47,6 +111,8 @@ export const useSyncStore = create<SyncStoreState>()(
         }
       },
 
+      resetWatermark: () => set({ lastSyncedAt: null, status: 'synced', errorMessage: null }),
+
       syncNow: async () => {
         const { status, isOnline } = get();
         if (status === 'syncing') return;
@@ -56,7 +122,6 @@ export const useSyncStore = create<SyncStoreState>()(
         }
 
         if (!isSupabaseConfigured) {
-          // وضع مستقل بلا سحابة — عدّاد محلي فقط
           const pending = await countPendingSync();
           set({
             pendingCount: pending,
@@ -69,10 +134,8 @@ export const useSyncStore = create<SyncStoreState>()(
         set({ status: 'syncing', errorMessage: null });
 
         try {
-          const syncTimestamp = new Date().toISOString();
           const lastSync = get().lastSyncedAt;
 
-          // بوابة المصادقة: بلا جلسة سحابية لا يرفع شيء (RLS سيرفضه)
           const { data: sessionData } = await supabase.auth.getSession();
           if (!sessionData.session) {
             const pending = await countPendingSync();
@@ -84,9 +147,11 @@ export const useSyncStore = create<SyncStoreState>()(
             return;
           }
 
-          /** رفع جدول واحد: الحمولة تحترم tombstone، والنجاح يطبّه محليًا */
+          const role = useAuthStore.getState().role;
+          const isAdmin = role === 'admin';
+
           async function pushTable<T extends { id: string; sync_status: SyncStatus }>(
-            table: 'categories' | 'suppliers' | 'products' | 'clients' | 'sales' | 'purchases' | 'payments' | 'profiles',
+            table: SyncTableName,
             rows: T[],
           ): Promise<void> {
             if (rows.length === 0) return;
@@ -106,32 +171,28 @@ export const useSyncStore = create<SyncStoreState>()(
           }
 
           // ============================================================
-          // 1. الرفع (PUSH) — بترتيب التبعيات
-          // عزل الفشل لكل جدول (المجلس): فشل جدول لا يحجب بقية الرفع ولا السحب —
-          // الإخفاقات تُجمَع وتُعرض، والصفوف الفاشلة تبقى pending لإعادة المحاولة
+          // 1. الرفع (PUSH) — بترتيب التبعيات + احترام صلاحيات المساعد
           // ============================================================
-          const pushFailures: string[] = [];
+          if (isAdmin) {
+            await pushTable(
+              'categories',
+              await db.categories.where('sync_status').anyOf(['pending', 'deleted']).toArray(),
+            );
+            await pushTable(
+              'suppliers',
+              await db.suppliers.where('sync_status').anyOf(['pending', 'deleted']).toArray(),
+            );
+            await pushTable(
+              'products',
+              await db.products.where('sync_status').anyOf(['pending', 'deleted']).toArray(),
+            );
+          }
 
-          const pendingOf = async (t: SyncTableName) =>
-            db[t].where('sync_status').anyOf(['pending', 'deleted']).toArray();
+          await pushTable(
+            'clients',
+            await db.clients.where('sync_status').anyOf(['pending', 'deleted']).toArray(),
+          );
 
-          const tryPush = async (table: SyncTableName): Promise<void> => {
-            try {
-              const rows = await pendingOf(table);
-              await pushTable(table as 'categories' | 'suppliers' | 'products' | 'clients' | 'sales' | 'purchases' | 'payments' | 'profiles', rows as never[]);
-            } catch (e) {
-              pushFailures.push(`${table}: ${e instanceof Error ? e.message : 'خطأ'}`);
-              if (import.meta.env.DEV) console.warn(`فشل رفع ${table}:`, e);
-            }
-          };
-
-          await tryPush('categories');
-          await tryPush('suppliers');
-          await tryPush('products');
-          await tryPush('clients');
-          // المبيعات: مع مطاردة تصادم فهرس uq_sales_invoice_active بين الأجهزة —
-          // لاحقة عشوائية على رقم الفاتورة ثم إعادة رفع واحدة (مراجعة ما قبل النشر HIGH)
-          // حسم فشل الرفع (تدقيق مستقل حرج): لا وسم synced ولا حذف tombstone إلا بعد نجاح
           const pendingSales = await db.sales.where('sync_status').anyOf(['pending', 'deleted']).toArray();
           if (pendingSales.length > 0) {
             const salesPayload = pendingSales.map((s) => ({
@@ -148,52 +209,74 @@ export const useSyncStore = create<SyncStoreState>()(
                     : `${s.invoice_number}-${Math.random().toString(36).slice(2, 4).toUpperCase()}`,
               }));
               salesResult = await supabase.from('sales').upsert(retagged);
-              // الأرقام المحلية تُحدَّث فقط بعد نجاح الرفع الفعلي
-              if (!salesResult.error) {
-                for (const s of retagged) {
-                  if (s.sync_status !== 'deleted') {
-                    await db.sales.update(s.id, { invoice_number: s.invoice_number });
-                  }
+              for (const s of retagged) {
+                if (s.sync_status !== 'deleted') {
+                  await db.sales.update(s.id, { invoice_number: s.invoice_number });
                 }
               }
             }
-            if (salesResult.error) {
-              // الفشل: الصفوف تبقى pending/deleted — دليل إعادة المحاولة لا يُمحى
-              pushFailures.push(`sales: ${salesResult.error.message}`);
-            } else {
-              for (const s of pendingSales) {
-                if (s.sync_status === 'deleted') {
-                  await db.sales.delete(s.id);
-                } else {
-                  await db.sales.update(s.id, { sync_status: 'synced' });
-                }
+            if (salesResult.error) throw new Error(`خطأ مزامنة المبيعات: ${salesResult.error.message}`);
+            for (const s of pendingSales) {
+              if (s.sync_status === 'deleted') {
+                await db.sales.delete(s.id);
+              } else {
+                await db.sales.update(s.id, { sync_status: 'synced' });
               }
             }
           }
-          await tryPush('purchases');
-          await tryPush('payments');
-          await tryPush('profiles');
+
+          if (isAdmin) {
+            await pushTable(
+              'purchases',
+              await db.purchases.where('sync_status').anyOf(['pending', 'deleted']).toArray(),
+            );
+          }
+
+          await pushTable(
+            'payments',
+            await db.payments.where('sync_status').anyOf(['pending', 'deleted']).toArray(),
+          );
+          await pushTable(
+            'stock_moves',
+            await db.stock_moves.where('sync_status').anyOf(['pending', 'deleted']).toArray(),
+          );
+          await pushTable(
+            'audit_logs',
+            await db.audit_logs.where('sync_status').anyOf(['pending', 'deleted']).toArray(),
+          );
+          if (isAdmin) {
+            await pushTable(
+              'profiles',
+              await db.profiles.where('sync_status').anyOf(['pending', 'deleted']).toArray(),
+            );
+          }
 
           // ============================================================
-          // 2. السحب (PULL) — حرس الطابع المائي: لا تقدم مع أي فشل
+          // 2. السحب (PULL) — طابع الخادم الحقيقي server_updated_at
           // ============================================================
-          const tablesToPull = [
-            'categories',
-            'suppliers',
-            'products',
-            'clients',
-            'sales',
-            'purchases',
-            'payments',
-            'profiles',
-          ] as const;
+          const tablesToPull: SyncTableName[] = isAdmin
+            ? [
+                'categories',
+                'suppliers',
+                'products',
+                'stock_moves',
+                'clients',
+                'sales',
+                'purchases',
+                'payments',
+                'audit_logs',
+                'profiles',
+              ]
+            : ['categories', 'products', 'stock_moves', 'clients', 'sales', 'payments', 'profiles'];
+
           let pullFailures = 0;
           let pulledRows = 0;
+          let newestServerTs = lastSync;
 
           for (const tableName of tablesToPull) {
             let query = supabase.from(tableName).select('*');
             if (lastSync) {
-              query = query.gt('updated_at', lastSync);
+              query = query.gt('server_updated_at', lastSync);
             }
 
             const { data: remoteRows, error: pullErr } = await query;
@@ -206,57 +289,43 @@ export const useSyncStore = create<SyncStoreState>()(
             }
 
             if (remoteRows && remoteRows.length > 0) {
-              pulledRows += remoteRows.length;
-              const tableObj = (db as unknown as Record<string, {
-                get: (id: string) => Promise<{ updated_at: string } | undefined>;
-                put: (row: unknown) => Promise<unknown>;
-                delete: (id: string) => Promise<unknown>;
-              }>)[tableName];
-
-              if (tableObj) {
-                for (const row of remoteRows) {
-                  if (row.sync_status === 'deleted') {
-                    await tableObj.delete(row.id);
-                  } else {
-                    const local = await tableObj.get(row.id);
-                    if (!local || !local.updated_at || row.updated_at >= local.updated_at) {
-                      await tableObj.put({ ...row, sync_status: 'synced' as SyncStatus });
-                    }
-                  }
-                }
+              const { applied, maxServerTs } = await applyPulledRows(
+                tableName,
+                remoteRows as RemoteSyncRow[],
+              );
+              pulledRows += applied;
+              if (maxServerTs && (!newestServerTs || maxServerTs > newestServerTs)) {
+                newestServerTs = maxServerTs;
               }
             }
           }
 
           // ============================================================
-          // 3. عودة الأرصدة إلى الدفتر — المستشار: لا توثق الأرصدة المرفوعة
-          // بعد سحب مبيعات/دفعات من جهاز آخر، الديون تُعاد احتسابها من السجل
+          // 3. إعادة احتساب الأرصدة والمخزون من الدفاتر بعد أي سحب
           // ============================================================
           if (pulledRows > 0) {
-            const clients = await db.clients.toArray();
+            const [clients, products, suppliers] = await Promise.all([
+              db.clients.toArray(),
+              db.products.toArray(),
+              isAdmin ? db.suppliers.toArray() : Promise.resolve([]),
+            ]);
             for (const c of clients) {
-              if (c.sync_status !== 'deleted') await recomputeClientDebt(c.id);
+              if (c.sync_status !== 'deleted') await recomputeClientDebt(c.id, true);
             }
-            const suppliers = await db.suppliers.toArray();
+            for (const p of products) {
+              if (p.sync_status !== 'deleted') await recomputeProductStock(p.id, true);
+            }
             for (const s of suppliers) {
-              if (s.sync_status !== 'deleted') await recomputeSupplierBalance(s.id);
+              if (s.sync_status !== 'deleted') await recomputeSupplierBalance(s.id, true);
             }
           }
 
           const remainingPending = await countPendingSync();
-          const totalFailures = pullFailures + pushFailures.length;
           set({
             status: remainingPending > 0 ? 'pending' : 'synced',
-            // الطابع المائي: يتقدم فقط بعد دورة كاملة بلا أي فشل رفع أو سحب —
-            // وإلا تُفوَّت صفوف من الجداول الفاشلة عند المقارنة الزمنية القادمة
-            lastSyncedAt: totalFailures === 0 ? syncTimestamp : get().lastSyncedAt,
+            lastSyncedAt: pullFailures === 0 ? newestServerTs : lastSync,
             pendingCount: remainingPending,
-            errorMessage:
-              pullFailures > 0
-                ? `تعذر سحب ${pullFailures} جدول — سيعاد المحاولة`
-                : pushFailures.length > 0
-                  ? `فشل رفع: ${pushFailures.length} جدول — سيعاد المحاولة`
-                  : null,
+            errorMessage: pullFailures > 0 ? `تعذر سحب ${pullFailures} جدول — سيعاد المحاولة` : null,
           });
         } catch (err: unknown) {
           const msg = err instanceof Error ? err.message : 'فشلت المزامنة';
@@ -280,7 +349,7 @@ export const useSyncStore = create<SyncStoreState>()(
 export function initSyncListeners(): () => void {
   const handleOnline = () => {
     useSyncStore.setState({ isOnline: true });
-    useSyncStore.getState().syncNow();
+    void useSyncStore.getState().syncNow();
   };
 
   const handleOffline = () => {
@@ -290,10 +359,9 @@ export function initSyncListeners(): () => void {
   window.addEventListener('online', handleOnline);
   window.addEventListener('offline', handleOffline);
 
-  // مزامنة دورية كل 60 ثانية — فقط عند الاتصال وظهور التبويب (رعاية البطارية)
   const interval = setInterval(() => {
     if (navigator.onLine && isSupabaseConfigured && document.visibilityState === 'visible') {
-      useSyncStore.getState().syncNow();
+      void useSyncStore.getState().syncNow();
     }
   }, 60_000);
 

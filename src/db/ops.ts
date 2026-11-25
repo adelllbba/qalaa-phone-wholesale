@@ -16,16 +16,48 @@ import {
   db,
   newId,
   stamp,
+  type AuditLog,
   type Category,
   type Client,
   type Payment,
   type Product,
   type Purchase,
   type PurchaseItem,
+  type Role,
   type Sale,
   type SaleItem,
+  type StockMove,
   type Supplier,
 } from './dexie';
+
+export interface AuditActor {
+  id: string;
+  role: Role;
+}
+
+const DEFAULT_ACTOR: AuditActor = { id: 'system', role: 'admin' };
+
+async function recordAuditTx(
+  actor: AuditActor | undefined,
+  action: string,
+  entity_type: string,
+  entity_id: string,
+  details: Record<string, unknown> = {},
+): Promise<void> {
+  const a = actor ?? DEFAULT_ACTOR;
+  const entry: AuditLog = {
+    id: newId(),
+    actor_id: a.id,
+    actor_role: a.role,
+    action,
+    entity_type,
+    entity_id,
+    details,
+    created_at: now(),
+    ...stamp(),
+  };
+  await db.audit_logs.add(entry);
+}
 
 const now = (): string => new Date().toISOString();
 export const round2 = (n: number): number => Math.round(n * 100) / 100;
@@ -125,16 +157,28 @@ async function assertSkuFreeTx(sku: string, excludeId?: string): Promise<void> {
 export async function createProduct(draft: ProductDraft): Promise<Product> {
   assertProductFields(draft);
   assertNum(draft.stock_qty, 'المخزون', { max: QTY_MAX });
-  return db.transaction('rw', db.products, async (): Promise<Product> => {
+  return db.transaction('rw', db.products, db.stock_moves, async (): Promise<Product> => {
     await assertSkuFreeTx(draft.sku);
+    const ts = stamp();
     const product: Product = {
       ...draft,
       name: draft.name.replace(INVISIBLE, '').trim(),
       sku: draft.sku.trim(),
       id: newId(),
-      ...stamp(),
+      ...ts,
     };
     await db.products.add(product);
+    if (product.stock_qty > 0) {
+      await db.stock_moves.add({
+        id: newId(),
+        product_id: product.id,
+        delta: product.stock_qty,
+        reason: 'opening',
+        ref_id: null,
+        created_at: ts.updated_at,
+        ...ts,
+      });
+    }
     return product;
   });
 }
@@ -152,11 +196,15 @@ export async function updateProduct(id: string, patch: ProductPatch): Promise<vo
   });
 }
 
-export async function softDeleteProduct(id: string): Promise<void> {
-  await db.transaction('rw', db.products, async (): Promise<void> => {
+export async function softDeleteProduct(id: string, actor?: AuditActor): Promise<void> {
+  await db.transaction('rw', db.products, db.audit_logs, async (): Promise<void> => {
     const current = await db.products.get(id);
-    if (!current) throw new Error('المنتج غير موجود');
+    if (!current || current.sync_status === 'deleted') throw new Error('المنتج غير موجود');
+    if (current.stock_qty > 0) {
+      throw new Error(`لا يمكن حذف «${current.name}» وفيه مخزون (${current.stock_qty} قطعة) — صفّر الكمية أولًا`);
+    }
     await db.products.put({ ...current, ...stamp(), sync_status: 'deleted' });
+    await recordAuditTx(actor, 'delete_product', 'product', id, { name: current.name });
   });
 }
 
@@ -164,11 +212,24 @@ export async function adjustStock(id: string, deltaPieces: number): Promise<numb
   if (!Number.isFinite(deltaPieces) || deltaPieces === 0) throw new Error('الكمية غير صالحة');
   if (!Number.isInteger(deltaPieces) || Math.abs(deltaPieces) > QTY_MAX)
     throw new Error('الكمية يجب أن تكون قطعًا صحيحة');
-  return db.transaction('rw', db.products, async (): Promise<number> => {
+  return db.transaction('rw', db.products, db.stock_moves, async (): Promise<number> => {
     const p = await db.products.get(id);
     if (!p || p.sync_status === 'deleted') throw new Error('المنتج غير موجود');
     const newQty = Math.max(0, p.stock_qty + deltaPieces);
-    await db.products.put({ ...p, stock_qty: newQty, ...stamp() });
+    const actualDelta = newQty - p.stock_qty;
+    const ts = stamp();
+    await db.products.put({ ...p, stock_qty: newQty, ...ts });
+    if (actualDelta !== 0) {
+      await db.stock_moves.add({
+        id: newId(),
+        product_id: p.id,
+        delta: actualDelta,
+        reason: 'adjust',
+        ref_id: null,
+        created_at: ts.updated_at,
+        ...ts,
+      });
+    }
     return newQty;
   });
 }
@@ -248,9 +309,7 @@ export async function createPurchase(input: NewPurchaseInput): Promise<PurchaseR
 
   return db.transaction(
     'rw',
-    db.suppliers,
-    db.products,
-    db.purchases,
+    [db.suppliers, db.products, db.purchases, db.stock_moves],
     async (): Promise<PurchaseResult> => {
       const supplier = await db.suppliers.get(supplier_id);
       if (!supplier || supplier.sync_status === 'deleted') throw new Error('المورد غير موجود أو محذوف');
@@ -282,6 +341,9 @@ export async function createPurchase(input: NewPurchaseInput): Promise<PurchaseR
       let total = 0;
       let piecesAdded = 0;
       const mutated: Product[] = [];
+      const purchaseId = newId();
+      const ts = stamp();
+      const moves: StockMove[] = [];
 
       for (const p of products) {
         if (!p || p.sync_status === 'deleted') throw new Error('أحد المنتجات غير موجود أو محذوف');
@@ -302,9 +364,18 @@ export async function createPurchase(input: NewPurchaseInput): Promise<PurchaseR
           ...p,
           stock_qty: p.stock_qty + line.pieces,
           cost_price: line.cost,
-          ...stamp(),
+          ...ts,
         };
         mutated.push(updated);
+        moves.push({
+          id: newId(),
+          product_id: p.id,
+          delta: line.pieces,
+          reason: 'purchase',
+          ref_id: purchaseId,
+          created_at: ts.updated_at,
+          ...ts,
+        });
 
         if (p.min_price > 0 && line.cost > p.min_price) {
           priceWarnings.push(p.name);
@@ -317,23 +388,24 @@ export async function createPurchase(input: NewPurchaseInput): Promise<PurchaseR
       const remaining = round2(Math.max(0, total - paid_amount));
 
       const purchase: Purchase = {
-        id: newId(),
+        id: purchaseId,
         supplier_id,
         items,
         total,
         paid_amount: round2(paid_amount),
         remaining_amount: remaining,
-        created_at: now(),
-        ...stamp(),
+        created_at: ts.updated_at,
+        ...ts,
       };
 
       await db.products.bulkPut(mutated);
+      await db.stock_moves.bulkAdd(moves);
       await db.purchases.add(purchase);
 
       await db.suppliers.put({
         ...supplier,
         total_balance: round2(supplier.total_balance + remaining),
-        ...stamp(),
+        ...ts,
       });
 
       return { purchaseId: purchase.id, total, remaining, piecesAdded, priceWarnings };
@@ -341,13 +413,11 @@ export async function createPurchase(input: NewPurchaseInput): Promise<PurchaseR
   );
 }
 
-/** حذف فاتورة شراء آمن — tombstone + عكس ذري: نزع القطع من المخزون ونزع الباقي من رصيد المورد */
-export async function deletePurchase(id: string): Promise<void> {
+/** حذف فاتورة شراء آمن — يمنع الحذف إن بِيع جزء منها (لا إخفاء للاستهلاك) + عكس ذري */
+export async function deletePurchase(id: string, actor?: AuditActor): Promise<void> {
   await db.transaction(
     'rw',
-    db.purchases,
-    db.products,
-    db.suppliers,
+    [db.purchases, db.products, db.suppliers, db.stock_moves, db.audit_logs],
     async (): Promise<void> => {
       const pc = await db.purchases.get(id);
       if (!pc || pc.sync_status === 'deleted') throw new Error('الفاتورة غير موجودة أو محذوفة سابقًا');
@@ -357,10 +427,29 @@ export async function deletePurchase(id: string): Promise<void> {
 
       const products = await db.products.bulkGet([...merged.keys()]);
       const mutated: Product[] = [];
+      const moves: StockMove[] = [];
+      const ts = stamp();
+
       for (const p of products) {
         if (!p) continue;
-        const take = Math.min(merged.get(p.id) ?? 0, p.stock_qty); // لا مخزون سالب
-        mutated.push({ ...p, stock_qty: p.stock_qty - take, ...stamp() });
+        const needed = merged.get(p.id) ?? 0;
+        if (needed > p.stock_qty) {
+          throw new Error(
+            `لا يمكن حذف فاتورة الشراء: تم بيع أو استهلاك جزء من «${p.name}» (المتوفر ${p.stock_qty} من أصل ${needed} قطعة)`,
+          );
+        }
+        mutated.push({ ...p, stock_qty: p.stock_qty - needed, ...ts });
+        if (needed > 0) {
+          moves.push({
+            id: newId(),
+            product_id: p.id,
+            delta: -needed,
+            reason: 'purchase_reversal',
+            ref_id: id,
+            created_at: ts.updated_at,
+            ...ts,
+          });
+        }
       }
 
       const supplier = pc.supplier_id ? await db.suppliers.get(pc.supplier_id) : undefined;
@@ -368,12 +457,17 @@ export async function deletePurchase(id: string): Promise<void> {
         await db.suppliers.put({
           ...supplier,
           total_balance: round2(supplier.total_balance - pc.remaining_amount),
-          ...stamp(),
+          ...ts,
         });
       }
 
       await db.products.bulkPut(mutated);
-      await db.purchases.put({ ...pc, ...stamp(), sync_status: 'deleted' });
+      if (moves.length > 0) await db.stock_moves.bulkAdd(moves);
+      await db.purchases.put({ ...pc, ...ts, sync_status: 'deleted' });
+      await recordAuditTx(actor, 'delete_purchase', 'purchase', id, {
+        total: pc.total,
+        supplier_id: pc.supplier_id,
+      });
     },
   );
 }
@@ -488,11 +582,17 @@ export async function updateClient(id: string, patch: ClientPatch): Promise<void
   });
 }
 
-export async function softDeleteClient(id: string): Promise<void> {
-  await db.transaction('rw', db.clients, async (): Promise<void> => {
+export async function softDeleteClient(id: string, actor?: AuditActor): Promise<void> {
+  await db.transaction('rw', db.clients, db.audit_logs, async (): Promise<void> => {
     const current = await db.clients.get(id);
-    if (!current) throw new Error('العميل غير موجود');
+    if (!current || current.sync_status === 'deleted') throw new Error('العميل غير موجود');
+    if (Math.abs(current.total_debt) > 0.01) {
+      throw new Error(
+        `لا يمكن حذف «${current.name}» وله رصيد/دين قائم (${formatDZDLocal(current.total_debt)}) — صفِّ الحساب أولًا`,
+      );
+    }
     await db.clients.put({ ...current, ...stamp(), sync_status: 'deleted' });
+    await recordAuditTx(actor, 'delete_client', 'client', id, { name: current.name });
   });
 }
 
@@ -556,6 +656,9 @@ export interface NewSaleInput {
   lines: SaleLineInput[];
   discount?: number;
   paid_amount: number;
+  /** السماح بتجاوز سقف الدين — للمدير فقط */
+  allowOverLimit?: boolean;
+  actor?: AuditActor;
 }
 
 export interface SaleResult {
@@ -599,9 +702,7 @@ export async function createSale(input: NewSaleInput): Promise<SaleResult> {
 
   return db.transaction(
     'rw',
-    db.sales,
-    db.products,
-    db.clients,
+    [db.sales, db.products, db.clients, db.stock_moves, db.audit_logs],
     async (): Promise<SaleResult> => {
       let client: Client | null = null;
       if (client_id) {
@@ -709,6 +810,18 @@ export async function createSale(input: NewSaleInput): Promise<SaleResult> {
       // صافي الربح يخص إيراد الأسطر اليدوية (تكلفتها مجهولة) — لا تضخيم وهمي
       const profit = round2(total - adhocRevenue - totalCost);
 
+      // التحقق من سقف الدين قبل أي كتابة
+      if (client && remaining > 0) {
+        const projectedDebt = round2(client.total_debt + remaining);
+        if (!Number.isFinite(projectedDebt) || Math.abs(projectedDebt) > MONEY_MAX)
+          throw new Error('الدين الناتج خارج الحد المسموح');
+        if (client.credit_limit > 0 && projectedDebt > client.credit_limit && !input.allowOverLimit) {
+          throw new Error(
+            `تجاوز سقف الدين المسموح للعميل «${client.name}» (${formatDZDLocal(client.credit_limit)}) — ارفع المدفوع أو اطلب موافقة المدير`,
+          );
+        }
+      }
+
       // توليد رقم الفاتورة داخل المعاملة — لا سباق نقرة مزدوجة
       const prefix = todayInvoicePrefix();
       const todaySales = await db.sales.where('invoice_number').startsWith(prefix).toArray();
@@ -719,9 +832,11 @@ export async function createSale(input: NewSaleInput): Promise<SaleResult> {
       }
       const invoice_number = `${prefix}${String(maxSeq + 1).padStart(3, '0')}`;
 
+      const saleId = newId();
+      const ts = stamp();
       const walkInName = (input.walk_in_name ?? '').replace(INVISIBLE, '').trim().slice(0, 80);
       const sale: Sale = {
-        id: newId(),
+        id: saleId,
         invoice_number,
         client_id: client?.id ?? null,
         ...(client ? {} : walkInName ? { client_name: walkInName } : {}),
@@ -732,19 +847,38 @@ export async function createSale(input: NewSaleInput): Promise<SaleResult> {
         paid_amount: round2(paid_amount),
         remaining_amount: remaining,
         profit,
-        created_at: now(),
-        ...stamp(),
+        created_at: ts.updated_at,
+        ...ts,
       };
 
+      const moves: StockMove[] = [];
+      for (const [productId, line] of merged.entries()) {
+        moves.push({
+          id: newId(),
+          product_id: productId,
+          delta: -line.pieces,
+          reason: 'sale',
+          ref_id: saleId,
+          created_at: ts.updated_at,
+          ...ts,
+        });
+      }
+
       await db.products.bulkPut(mutatedProducts);
+      if (moves.length > 0) await db.stock_moves.bulkAdd(moves);
       await db.sales.add(sale);
 
       // دين العميل: الباقي يضاف ذريًا (المستفيد = العميل المسجّل فقط)
       if (client && remaining > 0) {
         const newDebt = round2(client.total_debt + remaining);
-        if (!Number.isFinite(newDebt) || Math.abs(newDebt) > MONEY_MAX)
-          throw new Error('الدين الناتج خارج الحد المسموح');
-        await db.clients.put({ ...client, total_debt: newDebt, ...stamp() });
+        await db.clients.put({ ...client, total_debt: newDebt, ...ts });
+        if (client.credit_limit > 0 && newDebt > client.credit_limit && input.allowOverLimit) {
+          await recordAuditTx(input.actor, 'sale_over_limit', 'sale', saleId, {
+            client_id: client.id,
+            new_debt: newDebt,
+            credit_limit: client.credit_limit,
+          });
+        }
       }
 
       return { sale, warnings };
@@ -753,12 +887,10 @@ export async function createSale(input: NewSaleInput): Promise<SaleResult> {
 }
 
 /** حذف فاتورة بيع آمن (للمدير) — tombstone + عكس ذري: إعادة القطع للمخزون ونزع الدين */
-export async function deleteSale(id: string): Promise<void> {
+export async function deleteSale(id: string, actor?: AuditActor): Promise<void> {
   await db.transaction(
     'rw',
-    db.sales,
-    db.products,
-    db.clients,
+    [db.sales, db.products, db.clients, db.stock_moves, db.audit_logs],
     async (): Promise<void> => {
       const sale = await db.sales.get(id);
       if (!sale || sale.sync_status === 'deleted') throw new Error('الفاتورة غير موجودة أو محذوفة سابقًا');
@@ -769,9 +901,24 @@ export async function deleteSale(id: string): Promise<void> {
 
       const products = await db.products.bulkGet([...merged.keys()]);
       const mutated: Product[] = [];
+      const moves: StockMove[] = [];
+      const ts = stamp();
+
       for (const p of products) {
         if (!p) continue;
-        mutated.push({ ...p, stock_qty: p.stock_qty + (merged.get(p.id) ?? 0), ...stamp() });
+        const qty = merged.get(p.id) ?? 0;
+        mutated.push({ ...p, stock_qty: p.stock_qty + qty, ...ts });
+        if (qty > 0) {
+          moves.push({
+            id: newId(),
+            product_id: p.id,
+            delta: qty,
+            reason: 'sale_reversal',
+            ref_id: id,
+            created_at: ts.updated_at,
+            ...ts,
+          });
+        }
       }
 
       const client = sale.client_id ? await db.clients.get(sale.client_id) : undefined;
@@ -779,12 +926,17 @@ export async function deleteSale(id: string): Promise<void> {
         await db.clients.put({
           ...client,
           total_debt: round2(client.total_debt - sale.remaining_amount),
-          ...stamp(),
+          ...ts,
         });
       }
 
       await db.products.bulkPut(mutated);
-      await db.sales.put({ ...sale, ...stamp(), sync_status: 'deleted' });
+      if (moves.length > 0) await db.stock_moves.bulkAdd(moves);
+      await db.sales.put({ ...sale, ...ts, sync_status: 'deleted' });
+      await recordAuditTx(actor, 'delete_sale', 'sale', id, {
+        invoice_number: sale.invoice_number,
+        total: sale.total,
+      });
     },
   );
 }
@@ -793,24 +945,23 @@ export async function deleteSale(id: string): Promise<void> {
    حذف الدفعات — عكس ذري (للمدير)
    ============================================================ */
 
-export async function deletePayment(id: string): Promise<void> {
+export async function deletePayment(id: string, actor?: AuditActor): Promise<void> {
   await db.transaction(
     'rw',
-    db.payments,
-    db.clients,
-    db.suppliers,
+    [db.payments, db.clients, db.suppliers, db.audit_logs],
     async (): Promise<void> => {
       const payment = await db.payments.get(id);
       if (!payment || payment.sync_status === 'deleted')
         throw new Error('الدفعة غير موجودة أو محذوفة سابقًا');
 
+      const ts = stamp();
       if (payment.entity_type === 'client') {
         const client = await db.clients.get(payment.entity_id);
         if (client && client.sync_status !== 'deleted') {
           await db.clients.put({
             ...client,
             total_debt: round2(client.total_debt + payment.amount),
-            ...stamp(),
+            ...ts,
           });
         }
       } else {
@@ -819,12 +970,16 @@ export async function deletePayment(id: string): Promise<void> {
           await db.suppliers.put({
             ...supplier,
             total_balance: round2(supplier.total_balance + payment.amount),
-            ...stamp(),
+            ...ts,
           });
         }
       }
 
-      await db.payments.put({ ...payment, ...stamp(), sync_status: 'deleted' });
+      await db.payments.put({ ...payment, ...ts, sync_status: 'deleted' });
+      await recordAuditTx(actor, 'delete_payment', 'payment', id, {
+        entity_type: payment.entity_type,
+        amount: payment.amount,
+      });
     },
   );
 }
@@ -833,18 +988,18 @@ export async function deletePayment(id: string): Promise<void> {
 export async function updatePayment(
   id: string,
   patch: { amount: number; note: string },
+  actor?: AuditActor,
 ): Promise<void> {
   assertNum(patch.amount, 'المبلغ الجديد', { min: 0.01 });
   await db.transaction(
     'rw',
-    db.payments,
-    db.clients,
-    db.suppliers,
+    [db.payments, db.clients, db.suppliers, db.audit_logs],
     async (): Promise<void> => {
       const payment = await db.payments.get(id);
       if (!payment || payment.sync_status === 'deleted')
         throw new Error('الدفعة غير موجودة أو محذوفة سابقًا');
 
+      const ts = stamp();
       // الأثر الصافي = الحالي + القديمة (عكس) − الجديدة (تطبيق) — تحقق واحد قبل أي كتابة
       if (payment.entity_type === 'client') {
         const client = await db.clients.get(payment.entity_id);
@@ -852,7 +1007,7 @@ export async function updatePayment(
           const newDebt = round2(client.total_debt + payment.amount - patch.amount);
           if (!Number.isFinite(newDebt) || Math.abs(newDebt) > MONEY_MAX)
             throw new Error('الدين الناتج خارج الحد المسموح');
-          await db.clients.put({ ...client, total_debt: newDebt, ...stamp() });
+          await db.clients.put({ ...client, total_debt: newDebt, ...ts });
         }
       } else {
         const supplier = await db.suppliers.get(payment.entity_id);
@@ -860,7 +1015,7 @@ export async function updatePayment(
           const newBalance = round2(supplier.total_balance + payment.amount - patch.amount);
           if (!Number.isFinite(newBalance) || Math.abs(newBalance) > MONEY_MAX)
             throw new Error('الرصيد الناتج خارج الحد المسموح');
-          await db.suppliers.put({ ...supplier, total_balance: newBalance, ...stamp() });
+          await db.suppliers.put({ ...supplier, total_balance: newBalance, ...ts });
         }
       }
 
@@ -868,7 +1023,11 @@ export async function updatePayment(
         ...payment,
         amount: round2(patch.amount),
         note: patch.note.trim(),
-        ...stamp(),
+        ...ts,
+      });
+      await recordAuditTx(actor, 'update_payment', 'payment', id, {
+        old_amount: payment.amount,
+        new_amount: round2(patch.amount),
       });
     },
   );
@@ -915,8 +1074,8 @@ export async function setProfileActive(id: string, isActive: boolean): Promise<v
    ============================================================ */
 
 /** دين العميل = الافتتاحي + Σ بوابي المبيعات − Σ دفعاته (من الدفتر المحلي الكامل) */
-export async function recomputeClientDebt(clientId: string): Promise<number | null> {
-  return db.transaction('rw', db.clients, async (): Promise<number | null> => {
+export async function recomputeClientDebt(clientId: string, markSynced = false): Promise<number | null> {
+  return db.transaction('rw', [db.clients, db.sales, db.payments], async (): Promise<number | null> => {
     const client = await db.clients.get(clientId);
     if (!client || client.sync_status === 'deleted') return null;
     const sales = await db.sales.where('client_id').equals(clientId).toArray();
@@ -931,15 +1090,19 @@ export async function recomputeClientDebt(clientId: string): Promise<number | nu
         activePayments.reduce((a, p) => a + p.amount, 0),
     );
     if (round2(debt) !== round2(client.total_debt)) {
-      await db.clients.put({ ...client, total_debt: debt, ...stamp() });
+      await db.clients.put({
+        ...client,
+        total_debt: debt,
+        ...(markSynced ? { sync_status: 'synced' as const } : stamp()),
+      });
     }
     return debt;
   });
 }
 
 /** رصيد المورد = الافتتاحي + Σ بوابي المشتريات − Σ دفعاته */
-export async function recomputeSupplierBalance(supplierId: string): Promise<number | null> {
-  return db.transaction('rw', db.suppliers, async (): Promise<number | null> => {
+export async function recomputeSupplierBalance(supplierId: string, markSynced = false): Promise<number | null> {
+  return db.transaction('rw', [db.suppliers, db.purchases, db.payments], async (): Promise<number | null> => {
     const supplier = await db.suppliers.get(supplierId);
     if (!supplier || supplier.sync_status === 'deleted') return null;
     const purchases = await db.purchases.where('supplier_id').equals(supplierId).toArray();
@@ -954,9 +1117,33 @@ export async function recomputeSupplierBalance(supplierId: string): Promise<numb
         activePayments.reduce((a, p) => a + p.amount, 0),
     );
     if (round2(balance) !== round2(supplier.total_balance)) {
-      await db.suppliers.put({ ...supplier, total_balance: balance, ...stamp() });
+      await db.suppliers.put({
+        ...supplier,
+        total_balance: balance,
+        ...(markSynced ? { sync_status: 'synced' as const } : stamp()),
+      });
     }
     return balance;
+  });
+}
+
+/** رصيد المخزون = Σ حركات stock_moves للمنتج (يمنع تضييع المبيعات المتزامنة في LWW) */
+export async function recomputeProductStock(productId: string, markSynced = false): Promise<number | null> {
+  return db.transaction('rw', [db.products, db.stock_moves], async (): Promise<number | null> => {
+    const product = await db.products.get(productId);
+    if (!product || product.sync_status === 'deleted') return null;
+    const moves = await db.stock_moves.where('product_id').equals(productId).toArray();
+    const activeMoves = moves.filter((m) => m.sync_status !== 'deleted');
+    if (activeMoves.length === 0) return product.stock_qty;
+    const qty = Math.max(0, activeMoves.reduce((a, m) => a + m.delta, 0));
+    if (qty !== product.stock_qty) {
+      await db.products.put({
+        ...product,
+        stock_qty: qty,
+        ...(markSynced ? { sync_status: 'synced' as const } : stamp()),
+      });
+    }
+    return qty;
   });
 }
 

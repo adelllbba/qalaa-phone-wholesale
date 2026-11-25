@@ -305,9 +305,11 @@ export function Dashboard({ onNavigate }: { onNavigate: (page: 'pos' | 'products
     if (!deleting) return;
     setBusy(true);
     try {
-      if (deleting.kind === 'sale') await deleteSale(deleting.id);
-      else if (deleting.kind === 'purchase') await deletePurchase(deleting.id);
-      else await deletePayment(deleting.id);
+      const user = useAuthStore.getState().user;
+      const actor = user ? { id: user.id, role } : undefined;
+      if (deleting.kind === 'sale') await deleteSale(deleting.id, actor);
+      else if (deleting.kind === 'purchase') await deletePurchase(deleting.id, actor);
+      else await deletePayment(deleting.id, actor);
       toast.success('حُذفت العملية وعُكست آثارها ذريًا (المخزون والأرصدة)');
       setDeleting(null);
     } catch (e) {

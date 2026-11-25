@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { X } from 'lucide-react';
 import { cn } from '../utils/cn';
 
@@ -57,12 +57,27 @@ interface SlideOverProps {
   wide?: boolean;
   /** حارس متداخل: إن رجعت true لا يغلق — لنافذة مفتوحة فوق هذه */
   guardClose?: () => boolean;
+  /** منع الإغلاق العرضي بالنقر على الخلفية افتراضيًا لحماية البيانات المدخلة */
+  closeOnBackdrop?: boolean;
   children: ReactNode;
 }
 
-export function SlideOver({ open, onClose, title, subtitle, wide, guardClose, children }: SlideOverProps) {
+export function SlideOver({
+  open,
+  onClose,
+  title,
+  subtitle,
+  wide,
+  guardClose,
+  closeOnBackdrop = false,
+  children,
+}: SlideOverProps) {
+  const panelRef = useRef<HTMLDivElement>(null);
+
   useEffect(() => {
     if (!open) return;
+    const prevFocus = document.activeElement as HTMLElement | null;
+    panelRef.current?.focus();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !(guardClose?.() ?? false)) onClose();
     };
@@ -71,6 +86,7 @@ export function SlideOver({ open, onClose, title, subtitle, wide, guardClose, ch
     return () => {
       document.removeEventListener('keydown', onKey);
       document.body.style.overflow = '';
+      prevFocus?.focus?.();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, onClose, guardClose]);
@@ -79,10 +95,15 @@ export function SlideOver({ open, onClose, title, subtitle, wide, guardClose, ch
 
   return (
     <div className="fixed inset-0 z-50" role="dialog" aria-modal="true" aria-label={title}>
-      <div className="absolute inset-0 bg-black/55 backdrop-blur-[2px]" onClick={onClose} />
       <div
+        className="absolute inset-0 bg-black/55 backdrop-blur-[2px]"
+        onClick={closeOnBackdrop ? onClose : undefined}
+      />
+      <div
+        ref={panelRef}
+        tabIndex={-1}
         className={cn(
-          'animate-drawer absolute inset-y-0 left-0 flex w-full flex-col border-e border-line bg-surface shadow-2xl',
+          'animate-drawer absolute inset-y-0 left-0 flex w-full flex-col border-e border-line bg-surface shadow-2xl outline-none',
           wide ? 'sm:max-w-xl' : 'sm:max-w-md',
         )}
       >
@@ -114,25 +135,40 @@ interface ModalProps {
   open: boolean;
   onClose: () => void;
   title: string;
+  closeOnBackdrop?: boolean;
   children: ReactNode;
 }
 
-export function Modal({ open, onClose, title, children }: ModalProps) {
+export function Modal({ open, onClose, title, closeOnBackdrop = false, children }: ModalProps) {
+  const boxRef = useRef<HTMLDivElement>(null);
+
   useEffect(() => {
     if (!open) return;
+    const prevFocus = document.activeElement as HTMLElement | null;
+    boxRef.current?.focus();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      prevFocus?.focus?.();
+    };
   }, [open, onClose]);
 
   if (!open) return null;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label={title}>
-      <div className="absolute inset-0 bg-black/55 backdrop-blur-[2px]" onClick={onClose} />
-      <div className="relative flex max-h-[85vh] w-full max-w-lg flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-2xl">
+      <div
+        className="absolute inset-0 bg-black/55 backdrop-blur-[2px]"
+        onClick={closeOnBackdrop ? onClose : undefined}
+      />
+      <div
+        ref={boxRef}
+        tabIndex={-1}
+        className="relative flex max-h-[85vh] w-full max-w-lg flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-2xl outline-none"
+      >
         <div className="flex items-center justify-between border-b border-line px-4 py-3">
           <h2 className="text-sm font-bold">{title}</h2>
           <button

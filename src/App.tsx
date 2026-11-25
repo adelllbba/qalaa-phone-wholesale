@@ -8,9 +8,8 @@ import { Dashboard } from './pages/Dashboard';
 import { POSPage } from './pages/POS';
 import { useUIStore } from './stores/ui';
 import { useAuthStore } from './stores/auth';
-import type { Role } from './db/dexie';
 import { initSyncListeners, useSyncStore } from './services/syncEngine';
-import { isSupabaseConfigured, supabase } from './lib/supabase';
+import { isSupabaseConfigured } from './lib/supabase';
 
 // تقسيم الحزمة: الصفحات الثقيلة تُحمَّل عند الطلب فقط — أسرع رسم أول
 const ProductsPage = lazy(() => import('./pages/Products').then((m) => ({ default: m.ProductsPage })));
@@ -40,36 +39,17 @@ export default function App() {
     return cleanup;
   }, []);
 
-  // إعادة اشتقاق الجلسة والملف الشخصي من المصدر الحقيقي (تدقيق مستقل عالٍ):
-  // جلسة بلا ملف فعّال = خروج — لكن خطأ الشبكة أثناء الإقلاع لا يطرد مستخدمًا
-  // بجلسة محفوظة (واقع الاتصال في الجزائر — قرار المجلس)
+  // إعادة اشتقاق الجلسة والملف الشخصي من المصدر الحقيقي (يمنع تزوير localStorage)
   useEffect(() => {
     if (!isSupabaseConfigured) return;
-    void supabase.auth.getSession().then(async ({ data: { session } }) => {
-      if (!session) {
-        if (useAuthStore.getState().isAuthenticated) void useAuthStore.getState().logout();
-        return;
-      }
-      // إعادة قراءة الملف: الدور والتفعيل من الخادم لا من المحفوظ
-      const { data: profile, error: profileError } = await supabase
-        .from('profiles')
-        .select('role, is_active')
-        .eq('id', session.user.id)
-        .single();
-      const st = useAuthStore.getState();
-      if (profileError) {
-        // خطأ شبكة/خدمة — الجلسة المحفوظة تبقى (أوفلاين متسامح) والمزامنة تعيد المحاولة
-        return;
-      }
-      if (!profile || profile.is_active === false) {
-        // الصف غائب فعلاً أو الحساب موقوف — خروج صريح
-        void st.logout();
-        return;
-      }
-      if (st.role !== profile.role) st.setRole(profile.role as Role);
-      // جلسة صالحة وملف فعّال — سحب فوري لأي تحديثات جاءت من الأجهزة الأخرى
-      void useSyncStore.getState().syncNow();
-    });
+    void useAuthStore
+      .getState()
+      .refreshProfileFromServer()
+      .then(() => {
+        if (useAuthStore.getState().isAuthenticated) {
+          void useSyncStore.getState().syncNow();
+        }
+      });
   }, []);
 
   // منع المساعد من دخول صفحة الموردين والمشتريات

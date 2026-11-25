@@ -248,17 +248,6 @@ function SecurityTab() {
 
 /* ==================== البيانات والنسخ الاحتياطي + الاستعادة ==================== */
 
-const TABLE_KEYS = [
-  'products',
-  'clients',
-  'suppliers',
-  'sales',
-  'purchases',
-  'payments',
-  'categories',
-  'profiles',
-] as const;
-
 function DataTab() {
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
@@ -268,7 +257,7 @@ function DataTab() {
   const exportBackup = async () => {
     setBusy(true);
     try {
-      const [p, c, s, sa, pu, py, cat, prof] = await Promise.all([
+      const [p, c, s, sa, pu, py, cat, prof, sm] = await Promise.all([
         db.products.toArray(),
         db.clients.toArray(),
         db.suppliers.toArray(),
@@ -277,6 +266,7 @@ function DataTab() {
         db.payments.toArray(),
         db.categories.toArray(),
         db.profiles.toArray(),
+        db.stock_moves.toArray(),
       ]);
       const backup = {
         version: 2,
@@ -290,6 +280,7 @@ function DataTab() {
           payments: py,
           categories: cat,
           profiles: prof,
+          stock_moves: sm,
         },
       };
       const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
@@ -320,14 +311,52 @@ function DataTab() {
         throw new Error('ملف غير صالح — النسخ يجب أن تكون بإصدار 2 من قلعة فون');
       }
       const data = (parsed as { data: Record<string, unknown[]> }).data;
-      for (const key of TABLE_KEYS) {
-        if (!Array.isArray(data[key])) throw new Error(`الجدول ${key} غائب أو تالف في الملف`);
-      }
+      const nowIso = new Date().toISOString();
 
-      // الكتابة الذرية: مسح الكل وإعادة البناء — أو لا شيء
+      const validateAndStamp = <T extends { id: string; sync_status?: string; updated_at?: string }>(
+        rows: unknown,
+        tableName: string,
+      ): T[] => {
+        if (!Array.isArray(rows)) throw new Error(`الجدول ${tableName} غائب أو تالف في الملف`);
+        return rows.map((r, idx) => {
+          if (typeof r !== 'object' || r === null || typeof (r as { id?: unknown }).id !== 'string' || !(r as { id: string }).id) {
+            throw new Error(`صف غير صالح في ${tableName} (#${idx + 1})`);
+          }
+          const rec = r as T;
+          return {
+            ...rec,
+            updated_at: nowIso,
+            sync_status: rec.sync_status === 'deleted' ? 'deleted' : 'pending',
+          };
+        });
+      };
+
+      const productsRows = validateAndStamp(data.products, 'products');
+      const clientsRows = validateAndStamp(data.clients, 'clients');
+      const suppliersRows = validateAndStamp(data.suppliers, 'suppliers');
+      const salesRows = validateAndStamp(data.sales, 'sales');
+      const purchasesRows = validateAndStamp(data.purchases, 'purchases');
+      const paymentsRows = validateAndStamp(data.payments, 'payments');
+      const categoriesRows = validateAndStamp(data.categories, 'categories');
+      const profilesRows = validateAndStamp(data.profiles, 'profiles');
+      const stockMovesRows = Array.isArray(data.stock_moves)
+        ? validateAndStamp(data.stock_moves, 'stock_moves')
+        : [];
+
+      // الكتابة الذرية: مسح الكل وإعادة البناء — وكل الصفوف تُوسم pending للرفع السحابي
       await db.transaction(
         'rw',
-        [db.products, db.clients, db.suppliers, db.sales, db.purchases, db.payments, db.categories, db.profiles],
+        [
+          db.products,
+          db.clients,
+          db.suppliers,
+          db.sales,
+          db.purchases,
+          db.payments,
+          db.categories,
+          db.profiles,
+          db.stock_moves,
+        ],
         async () => {
           await Promise.all([
             db.products.clear(),
@@ -338,18 +367,20 @@ function DataTab() {
             db.payments.clear(),
             db.categories.clear(),
             db.profiles.clear(),
+            db.stock_moves.clear(),
           ]);
-          await db.products.bulkPut(data.products as never[]);
-          await db.clients.bulkPut(data.clients as never[]);
-          await db.suppliers.bulkPut(data.suppliers as never[]);
-          await db.sales.bulkPut(data.sales as never[]);
-          await db.purchases.bulkPut(data.purchases as never[]);
-          await db.payments.bulkPut(data.payments as never[]);
-          await db.categories.bulkPut(data.categories as never[]);
-          await db.profiles.bulkPut(data.profiles as never[]);
+          await db.products.bulkPut(productsRows as never[]);
+          await db.clients.bulkPut(clientsRows as never[]);
+          await db.suppliers.bulkPut(suppliersRows as never[]);
+          await db.sales.bulkPut(salesRows as never[]);
+          await db.purchases.bulkPut(purchasesRows as never[]);
+          await db.payments.bulkPut(paymentsRows as never[]);
+          await db.categories.bulkPut(categoriesRows as never[]);
+          await db.profiles.bulkPut(profilesRows as never[]);
+          if (stockMovesRows.length > 0) await db.stock_moves.bulkPut(stockMovesRows as never[]);
         },
       );
-      toast.success('استُعيدت النسخة كاملة — سيعاد تحميل التطبيق لتصفير العرض');
+      toast.success('استُعيدت النسخة كاملة ووُسمت للمزامنة — سيعاد تحميل التطبيق');
       setTimeout(() => window.location.reload(), 1200);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'فشل الاستعادة — الملف غير صالح');
@@ -538,14 +569,21 @@ function TeamTab() {
       if (error) throw new Error(error.message);
       if (!data.user) throw new Error('تعذر إنشاء الحساب');
 
-      // الملف الشخصي عبر الطبقة الموحدة — يُنشأ محليًا مفعّلًا ويُرفع للمزامنة
+      // الملف الشخصي عبر الطبقة الموحدة — يُنشأ محليًا مفعّلًا ثم يُرفع فورًا للسحابة
       await upsertProfile({
         id: data.user.id,
         full_name: name.trim(),
         role: 'assistant',
         is_active: true,
       });
-      toast.success(`أُضيف المساعد «${name.trim()}» — سيُفعّل دخوله بعد المزامنة`);
+      await useSyncStore.getState().syncNow();
+      if (!data.session) {
+        toast.info(
+          `سُجّل «${name.trim()}» ورُفع تفعيله — إذا كان تأكيد البريد مفعّلًا في Supabase فعليه تأكيد بريده أولًا`,
+        );
+      } else {
+        toast.success(`أُضيف المساعد «${name.trim()}» وفُعّل حسابه فورًا`);
+      }
       setName('');
       setEmail('');
       setPassword('');

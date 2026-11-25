@@ -137,6 +137,40 @@ export interface Purchase {
   sync_status: SyncStatus;
 }
 
+export type StockMoveReason =
+  | 'opening'
+  | 'purchase'
+  | 'sale'
+  | 'adjust'
+  | 'sale_reversal'
+  | 'purchase_reversal';
+
+/** دفتر حركات المخزون الإلحاقي — يمنع تضييع خصومات الأجهزة المتعددة في LWW */
+export interface StockMove {
+  id: string;
+  product_id: string;
+  delta: number;
+  reason: StockMoveReason;
+  ref_id: string | null;
+  created_at: string;
+  updated_at: string;
+  sync_status: SyncStatus;
+}
+
+/** سجل التدقيق — يوثّق الحذف والتعديلات الحساسة (الفاعل + التاريخ + التفاصيل) */
+export interface AuditLog {
+  id: string;
+  actor_id: string;
+  actor_role: Role;
+  action: string;
+  entity_type: string;
+  entity_id: string;
+  details: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+  sync_status: SyncStatus;
+}
+
 /** UUID — randomUUID متاح في السياق الآمن فقط (PWA = HTTPS/localhost)، مع بديل احتياطي للـ LAN dev */
 export function newId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -159,6 +193,8 @@ type QalaaDB = Dexie & {
   sales: EntityTable<Sale, 'id'>;
   payments: EntityTable<Payment, 'id'>;
   purchases: EntityTable<Purchase, 'id'>;
+  stock_moves: EntityTable<StockMove, 'id'>;
+  audit_logs: EntityTable<AuditLog, 'id'>;
 };
 
 export const db = new Dexie('qalaa-phone') as QalaaDB;
@@ -180,6 +216,35 @@ db.version(2).stores({
   profiles: 'id, role, is_active, updated_at, sync_status',
 });
 
+// الإصدار 3: دفتر حركات المخزون الإلحاقي + سجل التدقيق
+db.version(3)
+  .stores({
+    stock_moves: 'id, product_id, ref_id, created_at, updated_at, sync_status',
+    audit_logs: 'id, actor_id, entity_type, entity_id, created_at, updated_at, sync_status',
+  })
+  .upgrade(async (tx) => {
+    const products = await tx.table('products').toArray();
+    const nowIso = new Date().toISOString();
+    const moves: StockMove[] = [];
+    for (const p of products as Product[]) {
+      if (p.sync_status !== 'deleted' && p.stock_qty > 0) {
+        moves.push({
+          id: newId(),
+          product_id: p.id,
+          delta: p.stock_qty,
+          reason: 'opening',
+          ref_id: null,
+          created_at: nowIso,
+          updated_at: nowIso,
+          sync_status: 'pending',
+        });
+      }
+    }
+    if (moves.length > 0) {
+      await tx.table('stock_moves').bulkAdd(moves);
+    }
+  });
+
 /** عدد السجلات المعلّقة المزامنة (شاملة tombstones وprofiles) — يغذّي حبة الحالة في الهيدر */
 export async function countPendingSync(): Promise<number> {
   const tables = [
@@ -190,6 +255,8 @@ export async function countPendingSync(): Promise<number> {
     db.sales,
     db.payments,
     db.purchases,
+    db.stock_moves,
+    db.audit_logs,
     db.profiles,
   ];
   const counts = await Promise.all(

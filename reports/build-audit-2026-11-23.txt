@@ -1,0 +1,61 @@
+
+> qalaa-phone@1.0.0 build
+> tsc -b && vite build
+
+[36mvite v8.3.8 [32mbuilding client environment for production...[36m[39m
+transforming...
+ظ£ô 2222 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/manifest.webmanifest                                               0.80 kB
+dist/index.html                                                         1.12 kB ظ¤é gzip:   0.63 kB
+dist/assets/ibm-plex-sans-arabic-latin-ext-700-normal-C7GcWn11.woff     5.08 kB
+dist/assets/ibm-plex-sans-arabic-latin-ext-400-normal-BeVLg08x.woff     5.10 kB
+dist/assets/ibm-plex-sans-arabic-latin-ext-500-normal-eJxPnL1P.woff     5.11 kB
+dist/assets/ibm-plex-sans-arabic-latin-ext-600-normal-DT29Q8HW.woff     5.12 kB
+dist/assets/ibm-plex-sans-arabic-latin-ext-500-normal-Ck_W4G78.woff2    6.54 kB
+dist/assets/ibm-plex-sans-arabic-latin-ext-700-normal-BSbyEp0V.woff2    6.56 kB
+dist/assets/ibm-plex-sans-arabic-latin-ext-400-normal-BpLfq-63.woff2    6.65 kB
+dist/assets/ibm-plex-sans-arabic-latin-ext-600-normal-DjDAeNQD.woff2    6.68 kB
+dist/assets/ibm-plex-sans-arabic-latin-400-normal-CFZh1unN.woff        17.51 kB
+dist/assets/ibm-plex-sans-arabic-latin-700-normal-Cl4F7CZR.woff        17.78 kB
+dist/assets/ibm-plex-sans-arabic-latin-500-normal-BletK1Hp.woff        18.64 kB
+dist/assets/ibm-plex-sans-arabic-latin-600-normal-Dk5eISD_.woff        18.88 kB
+dist/assets/ibm-plex-sans-arabic-latin-400-normal-Bo5KPYvw.woff2       19.16 kB
+dist/assets/ibm-plex-sans-arabic-latin-700-normal-BzSf6GNr.woff2       19.50 kB
+dist/assets/ibm-plex-sans-arabic-latin-500-normal-Cd6jVIg7.woff2       20.08 kB
+dist/assets/ibm-plex-sans-arabic-latin-600-normal-KrqB56Mw.woff2       20.50 kB
+dist/assets/ibm-plex-sans-arabic-arabic-400-normal-CyU-ddYS.woff2      42.84 kB
+dist/assets/ibm-plex-sans-arabic-arabic-400-normal-EA1o-u_Q.woff       44.13 kB
+dist/assets/ibm-plex-sans-arabic-arabic-700-normal-DrtBj6UE.woff2      44.28 kB
+dist/assets/ibm-plex-sans-arabic-arabic-700-normal-9rXc6cUL.woff       44.36 kB
+dist/assets/ibm-plex-sans-arabic-arabic-500-normal-C4MQITzh.woff2      45.29 kB
+dist/assets/ibm-plex-sans-arabic-arabic-600-normal-0pRdybE_.woff2      45.68 kB
+dist/assets/ibm-plex-sans-arabic-arabic-600-normal-MJZ0liF5.woff       46.78 kB
+dist/assets/ibm-plex-sans-arabic-arabic-500-normal-DPXcppbm.woff       46.92 kB
+dist/assets/index-cZUZ9nWD.css                                         52.64 kB ظ¤é gzip:  17.36 kB
+dist/assets/scroll-text-yNNIGWep.js                                     0.38 kB ظ¤é gzip:   0.25 kB
+dist/assets/Login-DoIHNh5_.js                                           4.53 kB ظ¤é gzip:   1.82 kB
+dist/assets/Alerts-CfUaXA6p.js                                          4.63 kB ظ¤é gzip:   1.66 kB
+dist/assets/workbox-window.prod.es5-Bd17z0YL.js                         5.65 kB ظ¤é gzip:   2.20 kB
+dist/assets/ProductDrawer-BZurqmRY.js                                  10.65 kB ظ¤é gzip:   3.95 kB
+dist/assets/Clients-BJOYuWb1.js                                        15.37 kB ظ¤é gzip:   4.46 kB
+dist/assets/Products-_4d1Gg_i.js                                       18.60 kB ظ¤é gzip:   5.06 kB
+dist/assets/Settings-Bm4LLlG2.js                                       19.70 kB ظ¤é gzip:   6.21 kB
+dist/assets/Suppliers-DGHCr5_b.js                                      25.77 kB ظ¤é gzip:   6.65 kB
+dist/assets/jsx-runtime-Dafy2_wW.js                                   110.87 kB ظ¤é gzip:  36.00 kB
+dist/assets/index-CyDDhdsf.js                                         596.59 kB ظ¤é gzip: 168.59 kB
+
+[plugin builtin:vite-reporter] 
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+[32mظ£ô built in 7.44s[39m
+
+PWA v2.0.0
+mode      generateSW
+precache  48 entries (1425.26 KiB)
+files generated
+  dist/sw.js
+  dist/workbox-9c191d2f.js
