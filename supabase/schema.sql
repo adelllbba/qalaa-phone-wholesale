@@ -193,6 +193,7 @@ declare t text;
 begin
   foreach t in array array['profiles', 'categories', 'suppliers', 'clients', 'products', 'sales', 'payments', 'purchases', 'stock_moves', 'audit_logs']
   loop
+    execute format('alter table public.%I add column if not exists server_updated_at timestamptz not null default now()', t);
     execute format('drop trigger if exists trg_%s_updated_at on public.%I', t, t);
     execute format('drop trigger if exists trg_%s_server_ts on public.%I', t, t);
     execute format(
@@ -310,71 +311,106 @@ alter table public.stock_moves enable row level security;
 alter table public.audit_logs  enable row level security;
 
 -- profiles
+drop policy if exists "profiles_select_self" on public.profiles;
 create policy "profiles_select_self" on public.profiles
   for select to authenticated using (auth.uid() = id or public.is_admin());
+drop policy if exists "profiles_update_self" on public.profiles;
 create policy "profiles_update_self" on public.profiles
   for update to authenticated using (auth.uid() = id) with check (auth.uid() = id);
+drop policy if exists "profiles_admin_manage" on public.profiles;
 create policy "profiles_admin_manage" on public.profiles
   for all to authenticated using (public.is_admin()) with check (public.is_admin());
 
 -- suppliers & purchases: للمدير فقط (قراءة وكتابة وحذفًا)
+drop policy if exists "suppliers_admin_only" on public.suppliers;
 create policy "suppliers_admin_only" on public.suppliers
   for all to authenticated using (public.is_admin()) with check (public.is_admin());
+drop policy if exists "purchases_admin_only" on public.purchases;
 create policy "purchases_admin_only" on public.purchases
   for all to authenticated using (public.is_admin()) with check (public.is_admin());
 
 -- categories & products: الكل يقرأ، الإدمن فقط ينشئ/يعدل/يحذف
+drop policy if exists "categories_read" on public.categories;
+drop policy if exists "categories_rw" on public.categories;
 create policy "categories_read" on public.categories
   for select to authenticated using (public.has_active_profile());
+drop policy if exists "categories_admin_write" on public.categories;
 create policy "categories_admin_write" on public.categories
   for all to authenticated using (public.is_admin()) with check (public.is_admin());
 
+drop policy if exists "products_read" on public.products;
+drop policy if exists "products_rw" on public.products;
 create policy "products_read" on public.products
   for select to authenticated using (public.has_active_profile());
+drop policy if exists "products_admin_write" on public.products;
 create policy "products_admin_write" on public.products
   for all to authenticated using (public.is_admin()) with check (public.is_admin());
 
 -- clients: العضو الفعّال يقرأ وينشئ ويحدّث (الحذف محمي بـ trg_clients_delete_guard)
+drop policy if exists "clients_rw" on public.clients;
+drop policy if exists "clients_read" on public.clients;
 create policy "clients_read" on public.clients
   for select to authenticated using (public.has_active_profile());
+drop policy if exists "clients_insert" on public.clients;
 create policy "clients_insert" on public.clients
   for insert to authenticated with check (public.has_active_profile());
+drop policy if exists "clients_update" on public.clients;
 create policy "clients_update" on public.clients
   for update to authenticated using (public.has_active_profile()) with check (public.has_active_profile());
+drop policy if exists "clients_admin_delete" on public.clients;
 create policy "clients_admin_delete" on public.clients
   for delete to authenticated using (public.is_admin());
 
 -- sales & payments: العضو الفعّال يقرأ ويُدرج فقط — التعديل والحذف للمدير فقط
+drop policy if exists "sales_rw" on public.sales;
+drop policy if exists "sales_read" on public.sales;
 create policy "sales_read" on public.sales
   for select to authenticated using (public.has_active_profile());
+drop policy if exists "sales_insert" on public.sales;
 create policy "sales_insert" on public.sales
   for insert to authenticated with check (public.has_active_profile());
+drop policy if exists "sales_admin_modify" on public.sales;
 create policy "sales_admin_modify" on public.sales
   for update to authenticated using (public.is_admin()) with check (public.is_admin());
+drop policy if exists "sales_admin_delete" on public.sales;
 create policy "sales_admin_delete" on public.sales
   for delete to authenticated using (public.is_admin());
 
+drop policy if exists "payments_rw" on public.payments;
+drop policy if exists "payments_read" on public.payments;
 create policy "payments_read" on public.payments
   for select to authenticated using (public.has_active_profile());
+drop policy if exists "payments_insert" on public.payments;
 create policy "payments_insert" on public.payments
   for insert to authenticated with check (public.has_active_profile());
+drop policy if exists "payments_admin_modify" on public.payments;
 create policy "payments_admin_modify" on public.payments
   for update to authenticated using (public.is_admin()) with check (public.is_admin());
+drop policy if exists "payments_admin_delete" on public.payments;
 create policy "payments_admin_delete" on public.payments
   for delete to authenticated using (public.is_admin());
 
+drop policy if exists "suppliers_rw" on public.suppliers;
+drop policy if exists "purchases_rw" on public.purchases;
+
 -- stock_moves: العضو الفعّال يقرأ ويُدرج حركات البيع — التعديل والحذف للمدير فقط
+drop policy if exists "stock_moves_read" on public.stock_moves;
 create policy "stock_moves_read" on public.stock_moves
   for select to authenticated using (public.has_active_profile());
+drop policy if exists "stock_moves_insert" on public.stock_moves;
 create policy "stock_moves_insert" on public.stock_moves
   for insert to authenticated with check (public.has_active_profile());
+drop policy if exists "stock_moves_admin_modify" on public.stock_moves;
 create policy "stock_moves_admin_modify" on public.stock_moves
   for update to authenticated using (public.is_admin()) with check (public.is_admin());
+drop policy if exists "stock_moves_admin_delete" on public.stock_moves;
 create policy "stock_moves_admin_delete" on public.stock_moves
   for delete to authenticated using (public.is_admin());
 
 -- audit_logs: إلحاقي غير قابل للتعديل — يدرج الكل ويقرأ الإدمن فقط
+drop policy if exists "audit_logs_admin_read" on public.audit_logs;
 create policy "audit_logs_admin_read" on public.audit_logs
   for select to authenticated using (public.is_admin());
+drop policy if exists "audit_logs_insert" on public.audit_logs;
 create policy "audit_logs_insert" on public.audit_logs
   for insert to authenticated with check (public.has_active_profile());
